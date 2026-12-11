@@ -166,6 +166,11 @@ a.sample:hover { border-color: var(--accent); }
 .g-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .g-item { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; background: var(--surface); text-decoration: none; min-width: 0; }
 .g-item:hover { border-color: var(--accent); }
+.g-item a.g-repo { text-decoration: none; min-width: 0; }
+.g-item a.g-repo:hover code { text-decoration: underline; }
+.g-repo code { font: inherit; }
+.g-reason code { font: 13px var(--mono); }
+.g-src a { word-break: break-all; }
 .g-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .g-repo { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-cmd { display: block; font: 12px var(--mono); margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -47,9 +47,17 @@ function category(r) { return BY_OUTCOME[r.outcome] || "runner"; }
 const CHIP = { yes: ["passed", "starts cold"], smoke: ["neutral", "CLI smoke check"], sec: ["neutral", "security self-test"], steps: ["neutral", "installed / tests passed"], readme: ["failed", "README problem"],
   tool: ["failed", "needs extra tool"], runner: ["neutral", "not decided"], unv: ["neutral", "not verified"], noqs: ["neutral", "no quickstart"] };
 function verdictChip(r) { const [cls, t] = CHIP[category(r)]; return node("span", `chip ${cls}`, t); }
+/** Proof line; a CLI proof's command is repository text, so it is shown as code, not prose. */
+function proofNode(r) {
+  const p = node("p", "g-reason");
+  const m = r.proof.kind === "cli" ? /^(install \+ )?(.*) exited 0$/.exec(r.proof.text) : null;
+  if (m) p.append(m[1] ? "Install + " : "", node("code", null, m[2]), " exited 0");
+  else p.append(r.proof.text.replace(/^./, (x) => x.toUpperCase()));
+  p.append(`${r.proof.label ? ` (${r.proof.label})` : ""}.`);
+  return p;
+}
 function reasonText(r) {
   const c = category(r), ff = r.first_failure;
-  if (r.proof) return `${r.proof.text.replace(/^./, (x) => x.toUpperCase())}${r.proof.label ? ` (${r.proof.label})` : ""}.`;
   if (c === "noqs") return "The README has no runnable quickstart, so nothing was run.";
   if (c === "unv") return `Not verified: ${r.verdict_reason || "startup not verified"}.`;
   if (c === "runner") return `Not decided: ${r.verdict_reason || "our runner could not finish"}.`;
@@ -66,17 +74,19 @@ function commitsText(c) {
 
 function renderGallery() {
   gList.replaceChildren();
-  const rows = gRows.filter((r) => gFilter === "all" || (category(r) === gFilter || (gFilter === "runner" && category(r) === "unv")));
+  const rows = gRows.filter((r) => gFilter === "all" || (category(r) === gFilter || (gFilter === "runner" && category(r) === "unv") || (gFilter === "steps" && category(r) === "smoke")));
   if (!rows.length) {
     gList.append(node("p", "empty", gRows.length ? "No runs match this filter." : "No finished runs yet. Run a repo above and it can join the gallery."));
     return;
   }
   for (const r of rows) {
-    const a = node("a", "g-item");
-    a.href = `/c/${encodeURIComponent(r.job_id)}`;
+    const a = node("article", "g-item");
     const head = node("div", "g-top");
-    head.append(node("span", "g-repo", r.repo), verdictChip(r));
-    a.append(head, node("p", "g-reason", reasonText(r)));
+    const open = node("a", "g-repo");
+    open.href = `/c/${encodeURIComponent(r.job_id)}`;
+    open.append(node("code", null, r.repo)); // repository names are code, not page copy
+    head.append(open, verdictChip(r));
+    a.append(head, r.proof ? proofNode(r) : node("p", "g-reason", reasonText(r)));
     const ff = r.first_failure;
     if (ff) {
       a.append(node("code", "g-cmd", `$ ${ff.command}`));
@@ -87,6 +97,16 @@ function renderGallery() {
     const facts = [`${(r.steps || []).length} steps`, commitsText(r.commits), r.license === true ? "LICENSE yes" : r.license === false ? "LICENSE no" : null,
       r.provider ? `by ${r.provider}` : null].filter(Boolean).join(" · ");
     a.append(node("div", "step-facts", facts));
+    // Source evidence: the exact commit that was run, on GitHub (opens without ColdStart).
+    if (r.repo_url && /^https:\/\/github\.com\//.test(r.repo_url) && /^[0-9a-f]{40}$/.test(r.sha || "")) {
+      const src = node("div", "step-facts g-src");
+      const link = node("a", null, `${r.repo_url.replace(/^https:\/\//, "")} @ ${r.sha.slice(0, 7)}`);
+      link.href = `${r.repo_url}/tree/${r.sha}`;
+      link.rel = "noopener";
+      link.title = `commit ${r.sha}`;
+      src.append("Ran commit ", link);
+      a.append(src);
+    }
     gList.append(a);
   }
 }
