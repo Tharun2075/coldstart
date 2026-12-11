@@ -43,7 +43,8 @@ export function buildFinal(plan, result, env = {}) {
   const ff = steps.find((s) => s.status === "failed" || s.status === "timed_out");
   const first_failure = ff ? { index: ff.index, title: ff.title, command: ff.command, exit_code: ff.exit_code,
     status: ff.status, log: tail(ff.log_tail, 4000), suggestion: ff.suggestion,
-    ...decideBlame(ff, { prereqs: plan?.prereqs ?? "", repoName: plan?.name ?? "" }),
+    ...decideBlame(ff, { prereqs: plan?.prereqs ?? "", repoName: plan?.name ?? "",
+      createHints: Array.isArray(plan?.create_hints) ? plan.create_hints : [] }),
     blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null } : null;
   const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;

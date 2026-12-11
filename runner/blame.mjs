@@ -11,6 +11,9 @@ export const BASELINE_TOOLS = ["node", "npm", "npx", "corepack", "pnpm", "pnpx",
 
 const NETWORK_RE = /ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|getaddrinfo|socket hang up|Could not resolve host|Temporary failure in name resolution|TLS handshake timeout|i\/o timeout|429 Too Many Requests|toomanyrequests|rate limit(ed| exceeded)?\b|503 Service Unavailable|502 Bad Gateway|ERR_SOCKET_TIMEOUT|network is unreachable|Connection timed out|Read timed out/i;
 const DOCKER_RE = /docker\.sock|Cannot connect to the Docker daemon|unable to get image|permission denied while trying to connect to the docker/i;
+const INTERACTIVE_RE = /(creation|operation|setup|installation) (was )?cancell?ed|force closed the prompt|not a TTY|ERR_TTY_INIT_FAILED|Inappropriate ioctl for device/i;
+const RUN_FILE_RE = /^\s*(?:go run|python3?|node|bun|deno run|ruby)\s+([\w./-]+\.(?:go|py|js|mjs|ts|rb))\b/;
+const NO_FILE_RE = /no such file or directory|can't open file|Cannot find module/i;
 const SELF_INSTALL_RE = /is in the main module|ENOSELF|Refusing to install package with name/i;
 
 const PLAIN = {
@@ -57,7 +60,7 @@ export function namedIn(prereqs, tool) {
 
 /**
  * @param {{command:string,status:string,exit_code:number|null,log_tail?:string,log?:string}} step  the first failed step
- * @param {{prereqs?:string, repoName?:string}} ctx
+ * @param {{prereqs?:string, repoName?:string, createHints?:string[]}} ctx
  * @returns {{blame:"readme"|"prerequisite"|"environment", reason:string}}
  */
 export function decideBlame(step, ctx = {}) {
@@ -74,6 +77,11 @@ export function decideBlame(step, ctx = {}) {
     return { blame: "environment", reason: "our runner: network or registry error" };
   if (SELF_INSTALL_RE.test(log))
     return { blame: "environment", reason: "our runner: ran a 'use this library' step inside the library's own folder" };
+  if (INTERACTIVE_RE.test(log))
+    return { blame: "environment", reason: "our runner: the command asks questions in a terminal and ColdStart has no one to answer them" };
+  const runFile = RUN_FILE_RE.exec(cmd);
+  if (runFile && NO_FILE_RE.test(log) && (ctx.createHints ?? []).includes(runFile[1].split("/").pop()))
+    return { blame: "environment", reason: `our runner: the README asks you to save its example code as ${runFile[1]} first; ColdStart only runs commands` };
   const npx = /^\s*npx\s+(?:-y\s+|--yes\s+)?([@\w./-]+)/.exec(cmd);
   if (npx && step.exit_code === 127 && repo && npx[1].replace(/@[^/]*$/, "").toLowerCase() === repo)
     return { blame: "environment", reason: "our runner: ran the tool inside its own unbuilt source folder" };
@@ -87,6 +95,19 @@ export function decideBlame(step, ctx = {}) {
   }
   for (const [re, why] of README_REASONS) if (re.test(log)) return { blame: "readme", reason: why };
   return { blame: "readme", reason: `README command failed (exit ${step?.exit_code ?? "?"})` };
+}
+
+/** File names the README tells the reader to create or save before running them, e.g. "Save the code above as `main.go`". */
+export function createHints(md, commands) {
+  const text = String(md || "");
+  const out = [];
+  for (const c of commands ?? []) {
+    const m = RUN_FILE_RE.exec(String(c));
+    if (!m) continue;
+    const f = m[1].split("/").pop();
+    if (new RegExp(`(create|save|saving|paste|put|write|new file|named)[^\\n]{0,80}[\\s\`'"(]${esc(f)}\\b`, "i").test(text)) out.push(f);
+  }
+  return [...new Set(out)].slice(0, 6);
 }
 
 export const blameLabel = (b) => PLAIN[b] ?? null;

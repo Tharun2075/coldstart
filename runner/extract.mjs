@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prerequisitesText } from "./blame.mjs";
+import { prerequisitesText, createHints } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 
 const out = process.argv[2] || "plan.json";
@@ -269,6 +269,7 @@ async function main() {
       plan.steps = v.steps; plan.rejected = v.rejected;
     }
     plan.checks.quickstart = plan.steps.length > 0;
+    plan.create_hints = createHints(readme, plan.steps.map((s) => s.command)); // used for failure blame
   } catch (e) {
     plan.error = String(e.message);
     log("extract error:", plan.error);

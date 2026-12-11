@@ -2,7 +2,7 @@
 // Logs below are the real first lines from the P2 gallery runs.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideBlame, missingTool, namedIn, prerequisitesText } from "../runner/blame.mjs";
+import { decideBlame, missingTool, namedIn, prerequisitesText, createHints } from "../runner/blame.mjs";
 import { carriedCwd } from "../runner/execute.mjs";
 import { buildFinal } from "../runner/publish.mjs";
 
@@ -80,4 +80,18 @@ test("cd carries over between steps, only inside our areas", () => {
   assert.equal(carriedCwd("__CS_CWD__=/etc", "/home/coldstart/ws"), "/home/coldstart/ws");
   assert.equal(carriedCwd("__CS_CWD__=/home/coldstart/../runner", "/home/coldstart/ws"), "/home/coldstart/ws");
   assert.equal(carriedCwd("no marker (step killed)", "/home/coldstart/ws/a"), "/home/coldstart/ws/a");
+});
+
+test("blame: an interactive scaffold prompt with no terminal is our runner's fault", () => {
+  const b = decideBlame({ command: "bun create bhvr@latest my-app", status: "failed", exit_code: 1, log_tail: " ERROR  Project creation cancelled." });
+  assert.equal(b.blame, "environment");
+});
+
+test("blame: running example code the README says to save first is ours; a missing file the README never mentions is the README's", () => {
+  const md = "1. Save the code above as `main.go`\n2. Run the application:\n   go run main.go";
+  const hints = createHints(md, ["go run main.go"]);
+  assert.deepEqual(hints, ["main.go"]);
+  const step = { command: "go run main.go", status: "failed", exit_code: 1, log_tail: "stat main.go: no such file or directory" };
+  assert.equal(decideBlame(step, { createHints: hints }).blame, "environment");
+  assert.equal(decideBlame(step, { createHints: createHints("Run: go run main.go", ["go run main.go"]) }).blame, "readme");
 });
