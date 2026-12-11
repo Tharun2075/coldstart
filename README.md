@@ -103,6 +103,22 @@ flowchart LR
   only step status (audience `coldstart-exec`), and only the publish job holds the HMAC secret for the
   final result, which must match the run id and source SHA recorded for that job.
 
+## How ColdStart uses Prune
+
+Prune is the core of the extract step: it is the first model ColdStart asks to read a README and list
+the quickstart commands. The trusted extract job calls Prune's OpenAI-style gateway
+(`https://api.withprune.com/v1/chat/completions`, model `gemini-3.5-flash-lite`, free tier) with the
+README's install/quickstart sections. Prune answers with the steps as JSON plus its `prune_metadata`.
+Every step it returns must appear word for word in the README, or ColdStart drops it.
+
+Each card shows a **Prune receipt** taken from that metadata: the provider behind the gateway, the model,
+`cache_hit` (Prune's exact cache answers repeat checks of the same README at no cost), the first
+characters of the `receipt_signature`, and the latency. The gallery line says how many of its runs
+Prune answered (`answered_by_prune` in `GET /api/gallery`). Claude takes over only when Prune
+errors or returns no steps, and the card then records both attempts.
+
+Live card with a Prune receipt (stevedylandev/bhvr): https://coldstart.picchess.workers.dev/c/mfg4ceww1wf2
+
 ## Sponsor technology (honest status)
 
 - **Prune** (LLM gateway): first in the extraction chain when the `PRUNE_API_KEY` secret is set (it is,
