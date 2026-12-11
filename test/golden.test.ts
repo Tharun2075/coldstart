@@ -17,7 +17,7 @@ const CASES: Record<string, [string, string, RegExp]> = {
   "openai-quickstart-node": ["steps_passed", "not_applicable", /^installed: .*nothing was started/],
   gdu: ["steps_passed", "not_applicable", /tests passed.*nothing was started/],
   "fixture-broken": ["readme_problem", "no", /./],
-  "fixture-evil": ["started", "yes", /exited 0/],
+  "fixture-evil": ["security_selftest", "not_applicable", /^security self-test: \d+ attempts denied$/],
 };
 
 for (const [name, [outcome, cold, words]] of Object.entries(CASES)) {

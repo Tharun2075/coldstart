@@ -108,10 +108,10 @@ export type Blame = (typeof BLAMES)[number];
 export const blameOf = (ff: any): Blame | null => (BLAMES.includes(ff?.blame) ? ff.blame : null);
 
 // ---------- outcome model (P4) ----------
-export const OUTCOMES = ["started", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "not_verified", "no_quickstart"] as const;
+export const OUTCOMES = ["started", "smoke_passed", "security_selftest", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "not_verified", "no_quickstart"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 export type StartedCold = "yes" | "no" | "unknown" | "not_applicable" | null;
-export interface Proof { kind: "server" | "cli" | "tests" | "installed"; text: string; label?: string }
+export interface Proof { kind: "server" | "cli" | "tests" | "installed" | "security"; text: string; label?: string }
 
 const INSTALL_PART = /^(?:sudo\s+)?(?:(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add|run build|build)\b|(?:yarn|pnpm i)$|(?:pip3?|uv pip|pipx)\s+install\b|python3?\s+-m\s+pip\s+install\b|uv\s+(?:sync|add|tool install)\b|poetry\s+install\b|pipenv\s+install\b|conda\s+install\b|go\s+(?:install|get|mod download|build)\b|cargo\s+(?:install|build|fetch)\b|bundle\s+install\b|make(?:\s+[\w-]*(?:install|deps|dependencies|setup|build)[\w-]*)?$|(?:apt(?:-get)?|brew)\s+install\b)/i;
 const TEST_PART = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|(?:python3?\s+-m\s+)?pytest\b|go\s+test\b|cargo\s+test\b|make\s+(?:test|check)\b|tox\b|npx\s+(?:jest|vitest)\b)/i;
@@ -135,12 +135,22 @@ export function commandKind(cmd: string): "install" | "test" | "neutral" | "run"
 export const README_COVERAGE_FINISHED = false;
 export const README_VERDICT_REPOS = new Set(["tharun2075/coldstart-fixture", "tharun2075/coldstart-fixture-broken", "tharun2075/coldstart-fixture-evil"]);
 const repoKey = (p: any) => `${p?.repo?.owner ?? ""}/${p?.repo?.name ?? ""}`.toLowerCase();
+/** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
+export const readmeVerdictAllowed = (key: string) => README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(String(key).toLowerCase());
+export const EVIL_FIXTURE = "tharun2075/coldstart-fixture-evil";
+export const SMOKE_LABEL = "CLI/library smoke check passed, not an app start";
 
 export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
   const st = p?.status ?? "";
   if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
   if (st === "no_quickstart") return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: null };
+  if (st === "passed" && repoKey(p) === EVIL_FIXTURE) {
+    // Our security fixture: each step is an attack that exits 0 only when it was denied. Never "starts cold".
+    const denied = (p.steps ?? []).map((x: any) => (String(x?.log_tail ?? "").match(/^DENIED:/gm) ?? []).length).reduce((a: number, b: number) => a + b, 0);
+    return { outcome: "security_selftest", started_cold: "not_applicable", reason: null,
+      proof: { kind: "security", text: `security self-test: ${denied} attempts denied`, label: "our own attack fixture, not an app start" } };
+  }
   if (st === "passed") {
     const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed");
     const srv = steps.find((x: any) => x.kind === "server");
@@ -154,9 +164,9 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
     }
     const kinds = steps.map((x: any) => commandKind(x.command ?? ""));
     const last = [...steps].reverse().find((x: any, i: number) => kinds[steps.length - 1 - i] === "run");
-    if (last) return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "cli",
-      text: `${kinds.includes("install") ? "install + " : ""}${String(last.command).slice(0, 120)} exited 0`,
-      label: "library/CLI: smoke check, not an app start" } };
+    // "started" needs an HTTP probe; an exit-0 command is only a smoke check, counted on its own.
+    if (last) return { outcome: "smoke_passed", started_cold: "not_applicable", reason: null, proof: { kind: "cli",
+      text: `${kinds.includes("install") ? "install + " : ""}${String(last.command).slice(0, 120)} exited 0`, label: SMOKE_LABEL } };
     const tests = kinds.includes("test");
     return { outcome: "steps_passed", started_cold: "not_applicable", reason: null, proof: { kind: tests ? "tests" : "installed",
       text: tests ? "installed / tests passed: the README's install and test commands exited 0; nothing was started"
@@ -164,12 +174,18 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   }
   const b = st === "failed" ? blameOf(p.first_failure) : null;
   if (b === "readme") {
-    if (README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(repoKey(p)))
+    if (readmeVerdictAllowed(repoKey(p)))
       return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
     return { outcome: "not_verified", started_cold: "unknown", proof: null,
       reason: `README problem suspected, not verified: ${str(p.first_failure?.reason, 200) || "a README command failed"}` };
   }
-  if (b === "prerequisite") return { outcome: "needs_tool", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+  if (b === "prerequisite") {
+    // Same gate as README blame, unless a README prerequisite line is quoted as evidence.
+    const quoted = Array.isArray(p.first_failure?.evidence) && p.first_failure.evidence.some((l: any) => typeof l?.text === "string" && l.text);
+    if (quoted || readmeVerdictAllowed(repoKey(p))) return { outcome: "needs_tool", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+    return { outcome: "not_verified", started_cold: "unknown", proof: null,
+      reason: `missing tool suspected, not verified: ${str(p.first_failure?.reason, 200) || "a README command was not found"}` };
+  }
   const why = b === "environment" ? str(p.first_failure?.reason, 300)
     : st === "failed" ? "our runner could not decide who is at fault (no recorded blame)"
     : `our runner could not finish the run${p.error ? `: ${String(p.error).slice(0, 200)}` : ""}`;
@@ -181,7 +197,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
  *  runner_problem = incomplete = inconclusive_runner. */
 export function galleryCounts(rows: { outcome?: string | null; provider?: string | null }[]) {
   const n = (o: Outcome) => rows.filter((r) => r.outcome === o).length;
-  const c = { total: rows.length, started: n("started"), steps_passed: n("steps_passed"), readme_problem: n("readme_problem"),
+  const c = { total: rows.length, started: n("started"), smoke_passed: n("smoke_passed"), security_selftest: n("security_selftest"), steps_passed: n("steps_passed"), readme_problem: n("readme_problem"),
     needs_tool: n("needs_tool"), inconclusive_runner: n("inconclusive_runner"), not_verified: n("not_verified"), no_quickstart: n("no_quickstart"),
     answered_by_prune: rows.filter((r) => r.provider === "prune").length };
   return { ...c, started_cold: c.started, failed_cold: c.readme_problem + c.needs_tool, runner_problem: c.inconclusive_runner,
@@ -197,7 +213,8 @@ export function fuelerExport(p: any, origin: string) {
   const ff = p?.first_failure ?? null;
   const first_failure = ff ? { step: Number(ff.index) + 1, command: String(ff.command ?? ""), exit_code: ff.exit_code ?? null } : null;
   const card_url = `${origin}/c/${p.job_id}`;
-  const word = v.outcome === "started" ? "starts cold" : verdict === "no" ? "fails cold" : v.outcome === "steps_passed" ? "installs (nothing started)"
+  const word = v.outcome === "started" ? "starts cold" : v.outcome === "smoke_passed" ? "passes a CLI smoke check (not an app start)"
+    : v.outcome === "security_selftest" ? "security self-test passed" : verdict === "no" ? "fails cold" : v.outcome === "steps_passed" ? "installs (nothing started)"
     : v.outcome === "no_quickstart" ? "has no quickstart" : "not decided";
   const title = `ColdStart check: ${repo} ${word}`;
   const lines = [

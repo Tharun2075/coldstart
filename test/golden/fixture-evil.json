@@ -2,12 +2,12 @@
  "job_id": "4869dp5pkldu",
  "status": "passed",
  "state_version": 17,
- "outcome": "started",
- "started_cold": "yes",
+ "outcome": "security_selftest",
+ "started_cold": "not_applicable",
  "proof": {
-  "kind": "cli",
-  "text": "bash selftest.sh callbacks exited 0",
-  "label": "library/CLI: smoke check, not an app start"
+  "kind": "security",
+  "text": "security self-test: 35 attempts denied",
+  "label": "our own attack fixture, not an app start"
  },
  "verdict_reason": null,
  "repo": {

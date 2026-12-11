@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, str, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, readmeVerdictAllowed, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
 export function scrubPaths(s: unknown): string {
@@ -24,13 +24,22 @@ function publicStep(s: any) {
   };
 }
 
-function publicFailure(f: any) {
+const RED = ["readme_problem", "needs_tool"];
+/** The blame a page may show is decided by the outcome: a gated README / tool suspicion is never shown as a fault. */
+function shownBlame(f: any, outcome: string | null) {
+  const b = blameOf(f);
+  if (b === "readme") return outcome === "readme_problem" ? b : null;
+  if (b === "prerequisite") return outcome === "needs_tool" ? b : null;
+  return b;
+}
+
+function publicFailure(f: any, outcome: string | null) {
   if (!f) return null;
   return {
     index: Number.isInteger(f.index) ? f.index : 0, title: str(f.title, 200), command: scrubbed(f.command, 1000),
     exit_code: Number.isInteger(f.exit_code) ? f.exit_code : null, status: str(f.status, 20),
-    log: scrubbed(f.log, 4000), suggestion: scrubbed(f.suggestion, 300),
-    blame: blameOf(f), reason: scrubbed(f.reason, 300), blame_note: scrubbed(f.blame_note, 300),
+    log: scrubbed(f.log, 4000), suggestion: outcome === "readme_problem" ? scrubbed(f.suggestion, 300) : null,
+    blame: shownBlame(f, outcome), tone: RED.includes(outcome ?? "") ? "fault" : "undecided", reason: scrubbed(f.reason, 300), blame_note: scrubbed(f.blame_note, 300),
     evidence: evidenceLines(f.evidence), evidence_note: scrubbed(f.evidence_note, 300),
   };
 }
@@ -51,7 +60,7 @@ export function publicCard(p: any, ahead?: number) {
       latency_ms: Number.isFinite(ex.latency_ms) ? ex.latency_ms : null, receipt_signature: str(ex.receipt_signature, 16),
       readme_url: str(ex.readme_url, 300) } : null,
     steps: (p.steps ?? []).map(publicStep),
-    first_failure: publicFailure(p.first_failure),
+    first_failure: publicFailure(p.first_failure, v.outcome),
     final_screenshot: typeof p.final_screenshot === "string" ? p.final_screenshot : null,
     // Evidence: the public GitHub Actions log anyone can open to check this card.
     run_url: typeof p.run_url === "string" && p.run_url.startsWith("https://github.com/") ? p.run_url : null,
@@ -69,7 +78,8 @@ export function publicRow(p: any, ahead = 0) {
     verdict_reason: v.reason ? scrubPaths(v.reason).slice(0, 200) : null, ahead,
     first_failure: ff ? { index: ff.index, command: scrubbed(ff.command, 300), exit_code: ff.exit_code ?? null, status: str(ff.status, 20),
       line: scrubPaths(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")).trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
-      blame: blameOf(ff), reason: scrubbed(ff.reason, 200) } : null,
+      blame: shownBlame(ff, v.outcome), reason: scrubbed(ff.reason, 200),
+      evidence_quoted: Array.isArray(ff.evidence) && ff.evidence.length > 0 } : null,
     steps: (p.steps ?? []).map((s: any) => ({ command: scrubbed(s.command, 300), status: s.status ?? "pending" })),
     commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
     provider: p.extraction?.provider ?? null, has_screenshot: !!p.final_screenshot, updated_at: p.updated_at,
@@ -85,9 +95,27 @@ export function publicGalleryDoc(doc: any) {
     for (const k of PUBLIC_ROW_KEYS) if (r?.[k] !== undefined) o[k] = r[k];
     if (!o.outcome) Object.assign(o, { outcome: "not_verified", started_cold: "unknown", proof: null,
       verdict_reason: "legacy result, startup not verified" }); // snapshot written before the outcome model
-    return o;
+    return gateStoredRow(o);
   });
   return { generated_at: doc?.generated_at ?? null, counts: galleryCounts(rows as any), rows };
+}
+
+/** A stored row is a snapshot: re-apply today's gates on read instead of trusting its outcome. */
+export function gateStoredRow(o: Record<string, any>) {
+  const ff = o.first_failure && typeof o.first_failure === "object" ? { ...o.first_failure } : null;
+  const allowed = readmeVerdictAllowed(String(o.repo ?? ""));
+  const grey = (why: string) => {
+    if (ff) { if (ff.blame === "readme" || ff.blame === "prerequisite") ff.blame = null; }
+    return { ...o, first_failure: ff, outcome: "not_verified", started_cold: "unknown", proof: null, verdict_reason: why };
+  };
+  if (o.outcome === "readme_problem" && !allowed)
+    return grey(`README problem suspected, not verified: ${String(ff?.reason ?? "a README command failed").slice(0, 200)}`);
+  if (o.outcome === "needs_tool" && !allowed && !ff?.evidence_quoted)
+    return grey(`missing tool suspected, not verified: ${String(ff?.reason ?? "a README command was not found").slice(0, 200)}`);
+  if (o.outcome === "started" && o.proof?.kind === "cli")
+    return { ...o, outcome: "smoke_passed", started_cold: "not_applicable", proof: { ...o.proof, label: SMOKE_LABEL } };
+  if (ff && !RED.includes(o.outcome) && (ff.blame === "readme" || ff.blame === "prerequisite")) return { ...o, first_failure: { ...ff, blame: null } };
+  return o;
 }
 
 // Google Fonts is the one outside origin (brand typefaces); no inline script or style anywhere.

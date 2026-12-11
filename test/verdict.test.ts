@@ -82,12 +82,18 @@ test("server answers: HTTP 4xx is not a start, and a legacy run without a record
   assert.match(String(run().reason), /^legacy result, startup not verified/);
 });
 
-test("a tool named in the README prerequisites is needs_tool (red, did not start cold)", () => {
-  const c = failedCard({ index: 0, command: "just dev", status: "failed", exit_code: 127, log_tail: "/bin/bash: line 1: just: command not found" },
-    { prereqs: "Requirements: Go 1.22 and just" });
+test("a tool named in the README prerequisites is needs_tool (red) on a fixture or with the line quoted; grey otherwise", () => {
+  const step = { index: 0, command: "just dev", status: "failed", exit_code: 127, log_tail: "/bin/bash: line 1: just: command not found" };
+  const c = failedCard(step, { prereqs: "Requirements: Go 1.22 and just" }, FIXTURE);
   assert.equal(c.first_failure.blame, "prerequisite");
   assert.equal(c.outcome, "needs_tool");
   assert.equal(c.started_cold, "no");
+  // Third-party repo, no quoted README prerequisite line: same gate as README blame.
+  const g = failedCard(step, { prereqs: "Requirements: Go 1.22 and just" });
+  assert.equal(g.outcome, "not_verified");
+  assert.match(String(g.reason), /^missing tool suspected, not verified/);
+  const ff = { ...g.first_failure, evidence: [{ n: 12, text: "Requirements: Go 1.22 and just" }] };
+  assert.equal(verdictOf({ status: "failed", first_failure: ff, repo: { owner: "pallets", name: "flask" } }).outcome, "needs_tool");
 });
 
 test("what 'started' means: server = HTTP code from the probe; CLI = smoke check; install/tests only never 'started'", () => {
@@ -96,9 +102,13 @@ test("what 'started' means: server = HTTP code from the probe; CLI = smoke check
   assert.equal(srv.outcome, "started");
   assert.equal(srv.proof?.text, "server answered HTTP 200 at http://localhost:5173/");
   const cli = verdictOf({ status: "passed", steps: [{ status: "passed", command: "pip install httpie" }, { status: "passed", command: "http --version" }] });
-  assert.equal(cli.outcome, "started");
+  assert.equal(cli.outcome, "smoke_passed");
+  assert.equal(cli.started_cold, "not_applicable");
   assert.equal(cli.proof?.text, "install + http --version exited 0");
-  assert.equal(cli.proof?.label, "library/CLI: smoke check, not an app start");
+  assert.equal(cli.proof?.label, "CLI/library smoke check passed, not an app start");
+  // Live cards 4bn9fc4p2xse and ax453mt82v2c: exit 0 with no HTTP probe is never "started".
+  for (const cmd of ["pnpm run setup", "set -o pipefail && go test fmt -json | tparse -all"])
+    assert.equal(verdictOf({ status: "passed", steps: [{ status: "passed", kind: "command", command: cmd }] }).outcome, "smoke_passed", cmd);
   const inst = verdictOf({ status: "passed", steps: [{ status: "passed", command: "go install github.com/mfridman/tparse@latest" }] });
   assert.equal(inst.outcome, "steps_passed");
   assert.equal(inst.started_cold, "not_applicable");
