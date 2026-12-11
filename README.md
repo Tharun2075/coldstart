@@ -98,7 +98,7 @@ flowchart LR
   quota before any GitHub lookup, dispatches the workflow, verifies every callback, serves the cards.
 - **Store** (`src/store.ts`, a SQLite-backed Durable Object): one serialised writer, so card updates use
   compare-and-set on `owner/repo@sha`; a stale writer is rejected and the card is flagged `needs_review`.
-- **KV** holds at most 3 snapshots per run so finished cards load fast even if Actions is down.
+- **KV** holds one latest snapshot per run (overwritten only by a newer card version) so finished cards load fast even if Actions is down.
 - **Callbacks**: the extract job may post `running` once (audience `coldstart`), the execute job may post
   only step status (audience `coldstart-exec`), and only the publish job holds the HMAC secret for the
   final result, which must match the run id and source SHA recorded for that job.
@@ -153,7 +153,7 @@ ColdStart executes arbitrary public code, so a run is split into three jobs:
   The loopback screenshot runs as the same user with Chrome's sandbox on.
 - **publish** (trusted): reads the execute result as data, recomputes the verdict, signs the final callback.
 
-Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per step, 10 min per run,
+Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per step, an 8-minute execute budget (12-minute whole-run timer),
 16 KB log tail per step; at most 4 runs at once; 12 runs per hour per visitor (a batch counts one per
 repo); batches of at most 10. Isolation is a throwaway VM, not a perfect boundary: outbound network
 stays open because installs need it. Please do not submit sensitive or malicious repositories.
