@@ -28,6 +28,8 @@ export function buildFinal(plan, result, env = {}) {
       screenshot: typeof r.screenshot === "string" && JPEG.test(r.screenshot) ? r.screenshot : null,
       suggestion: typeof r.suggestion === "string" ? r.suggestion.slice(0, 300) : null,
       ran_in: typeof r.ran_in === "string" && /^[~/][\w./@+-]*$/.test(r.ran_in) ? r.ran_in.slice(0, 200) : null,
+      http_status: p.kind === "server" && status === "passed" && Number.isInteger(r.http_status) ? r.http_status : null,
+      ready_url_hit: p.kind === "server" && status === "passed" && typeof r.ready_url_hit === "string" ? r.ready_url_hit.slice(0, 200) : null,
     };
   });
   let status, error = null;
@@ -44,7 +46,9 @@ export function buildFinal(plan, result, env = {}) {
   const first_failure = ff ? { index: ff.index, title: ff.title, command: ff.command, exit_code: ff.exit_code,
     status: ff.status, log: tail(ff.log_tail, 4000), suggestion: ff.suggestion,
     ...decideBlame(ff, { prereqs: plan?.prereqs ?? "", repoName: plan?.name ?? "",
-      createHints: Array.isArray(plan?.create_hints) ? plan.create_hints : [] }),
+      createHints: Array.isArray(plan?.create_hints) ? plan.create_hints : [],
+      evidence: plan?.evidence && typeof plan.evidence === "object" ? plan.evidence : undefined,
+      ran: steps.filter((s) => s.index <= ff.index).map((s) => s.command) }),
     blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null } : null;
   const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;

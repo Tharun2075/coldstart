@@ -65,7 +65,7 @@ async function probe(urls) {
   for (const u of urls) {
     try {
       const r = await fetch(u, { signal: AbortSignal.timeout(3000), redirect: "manual" });
-      if (r.status < 500) return u;
+      if (r.status < 500) return { url: u, status: r.status };
     } catch { /* not up yet */ }
   }
   return null;
@@ -154,9 +154,10 @@ async function main() {
       }
       s.duration_ms = Date.now() - t0;
       if (ready) {
-        s.status = "passed"; s.exit_code = null; s.ready_url_hit = ready;
+        s.status = "passed"; s.exit_code = null; s.ready_url_hit = ready.url; s.http_status = ready.status;
+        log(`  server answered HTTP ${ready.status} at ${ready.url}`);
         await sleep(1500);
-        s.screenshot = await screenshot(ready);
+        s.screenshot = await screenshot(ready.url);
         if (!s.screenshot) s.screenshot_unavailable = true;
         result.final_screenshot = s.screenshot ?? null;
       } else {

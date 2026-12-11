@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { prerequisitesText, createHints } from "./blame.mjs";
+import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 
 const out = process.argv[2] || "plan.json";
@@ -270,6 +270,9 @@ async function main() {
     }
     plan.checks.quickstart = plan.steps.length > 0;
     plan.create_hints = createHints(readme, plan.steps.map((s) => s.command)); // used for failure blame
+    // README blame needs evidence: scan the FULL README here (trusted job, no code runs) for install
+    // lines, "save this as" hints and where each step's command appears; publish quotes these lines.
+    plan.evidence = readmeEvidence(readme, plan.steps.map((s) => s.command));
   } catch (e) {
     plan.error = String(e.message);
     log("extract error:", plan.error);
