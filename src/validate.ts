@@ -57,3 +57,42 @@ export function finalBindingError(recorded_run_id: string | null, recorded_sha: 
     return "source_sha differs from the one recorded at the running callback";
   return null;
 }
+
+export const DEFAULT_WINDOW = { start: "2026-12-11T18:30:00.000Z", end: "2026-12-13T06:30:00.000Z" };
+const ISO_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?Z$/;
+
+/** Hackathon window from user input: both ISO UTC, start < end, at most 31 days. null = invalid. */
+export function parseWindow(start: unknown, end: unknown): { start: string; end: string } | null {
+  if (start == null && end == null) return { ...DEFAULT_WINDOW };
+  if (typeof start !== "string" || typeof end !== "string" || !ISO_RE.test(start) || !ISO_RE.test(end)) return null;
+  const a = Date.parse(start), b = Date.parse(end);
+  if (!(a < b) || b - a > 31 * 86400000) return null;
+  return { start: new Date(a).toISOString(), end: new Date(b).toISOString() };
+}
+
+const iso = (v: unknown) => (typeof v === "string" && ISO_RE.test(v) ? v : null);
+const nat = (v: unknown) => (Number.isInteger(v) && (v as number) >= 0 ? (v as number) : 0);
+
+/** Hackathon checks come from the trusted extract job; still keep typed fields only. */
+export function sanitizeChecks(c: any) {
+  if (!c || typeof c !== "object") return null;
+  const k = c.commits;
+  return {
+    window: c.window && iso(c.window.start) && iso(c.window.end) ? { start: c.window.start, end: c.window.end } : null,
+    commits: k && typeof k === "object" ? {
+      total: nat(k.total), before: nat(k.before), inside: nat(k.inside), after: nat(k.after),
+      state: ["all_in_window", "outside_window", "no_commits"].includes(k.state) ? k.state : "no_commits",
+      first_at: iso(k.first_at), last_at: iso(k.last_at),
+    } : null,
+    license: c.license && typeof c.license === "object" ? { found: c.license.found === true, file: str(c.license.file, 80) } : null,
+    quickstart: typeof c.quickstart === "boolean" ? c.quickstart : null,
+  };
+}
+
+/** Public GitHub repository URL -> [owner, name] or null. */
+export const REPO_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
+export function parseRepoUrl(raw: unknown): [string, string] | null {
+  const m = REPO_RE.exec(String(raw ?? "").trim());
+  if (!m || m[2] === "." || m[2] === "..") return null;
+  return [m[1], m[2]];
+}

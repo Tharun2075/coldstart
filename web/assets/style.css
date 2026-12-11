@@ -47,6 +47,11 @@ button.primary:disabled { opacity: .6; cursor: progress; }
 .note { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding: 20px 0 40px; }
 
 /* Run card */
+h2.sub { font-size: 18px; margin-bottom: 10px; }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.badge { font: 600 13px var(--mono); padding: 5px 10px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+.badge.ok { color: var(--success); border-color: var(--success); }
+.badge.bad { color: var(--highlight); border-color: var(--highlight); }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0 32px; }
 .card > section { padding: 20px 24px; border-top: 1px solid var(--line); }
 .card > section:first-child { border-top: 0; }

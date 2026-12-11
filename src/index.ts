@@ -3,7 +3,7 @@
 // validates, enqueues (workflow_dispatch), verifies callbacks and serves state.
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
-import { JPEG_RE, sanitizeSteps, str } from "./validate";
+import { JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
 
 export { Store };
 
@@ -62,7 +62,6 @@ function newJobId() {
   return [...b].map((x) => alphabet[x % alphabet.length]).join("") + Date.now().toString(36).slice(-4);
 }
 
-const REPO_RE = /^https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/;
 
 async function kvPut(env: Env, p: Payload) {
   for (let i = 0; i < 2; i++) {
@@ -80,12 +79,13 @@ async function kvPut(env: Env, p: Payload) {
 async function createJob(req: Request, env: Env, origin: string) {
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Send JSON: {\"repo_url\": \"https://github.com/owner/repo\"}" }, 400); }
-  const raw = String(body?.repo_url ?? "").trim();
-  const m = REPO_RE.exec(raw);
+  const m = parseRepoUrl(body?.repo_url);
+  const window = parseWindow(body?.window_start ?? undefined, body?.window_end ?? undefined);
+  if (!window) return json({ error: "Window must be two UTC times like 2026-12-11T18:30Z, start before end, at most 31 days apart." }, 400);
   if (!m) return json({ error: "Use a public GitHub repository URL like https://github.com/owner/repo (no branches, paths or credentials)." }, 400);
   if (!env.GITHUB_TOKEN) return json({ error: "Server is not configured (GitHub token missing)." }, 503);
 
-  const info = await gh(env, `/repos/${m[1]}/${m[2]}`);
+  const info = await gh(env, `/repos/${m[0]}/${m[1]}`);
   if (info.status === 404) return json({ error: "That repository was not found or is private. ColdStart runs public repositories only." }, 422);
   if (info.status === 403 || info.status === 429) return json({ error: "GitHub is rate-limiting us right now. Try again in a minute." }, 503, { "retry-after": info.headers.get("retry-after") ?? "60" });
   if (!info.ok) return json({ error: `GitHub answered ${info.status} for that repository.` }, 502);
@@ -100,7 +100,7 @@ async function createJob(req: Request, env: Env, origin: string) {
   const job_id = newJobId();
   const res = await store(env).createJob({
     job_id, repo_url, owner, name, ip_hash, card_url: `${origin}/c/${job_id}`,
-    max_active: Number(env.MAX_ACTIVE_JOBS), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR),
+    max_active: Number(env.MAX_ACTIVE_JOBS), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR), window,
   });
   if (!res.ok) {
     if (res.error === "rate_limited") return json({ error: "You have started several runs this hour. Please wait and try again." }, 429, { "retry-after": "600" });
@@ -114,7 +114,7 @@ async function createJob(req: Request, env: Env, origin: string) {
     return json({ error: "Storage is busy; nothing was started. Try again shortly." }, 503);
   }
 
-  const d = await dispatch(env, job_id, repo_url);
+  const d = await dispatch(env, job_id, repo_url, `${window.start}..${window.end}`);
   if (!d.ok) {
     const p = await store(env).failJob(job_id, d.error);
     if (p) await kvPut(env, p);
@@ -124,10 +124,10 @@ async function createJob(req: Request, env: Env, origin: string) {
   return json(out, 202);
 }
 
-async function dispatch(env: Env, job_id: string, repo_url: string):
+async function dispatch(env: Env, job_id: string, repo_url: string, window: string):
   Promise<{ ok: true; run_id?: string; run_url?: string } | { ok: false; status: number; error: string }> {
   const path = `/repos/${env.RUNNER_REPO}/actions/workflows/${env.WORKFLOW_FILE}/dispatches`;
-  const payload = { ref: env.WORKFLOW_REF, inputs: { job_id, repo_url } };
+  const payload = { ref: env.WORKFLOW_REF, inputs: { job_id, repo_url, window } };
   let r = await gh(env, path, { method: "POST", body: JSON.stringify({ ...payload, return_run_details: true }) }, GH_VERSION_NEW);
   if (r.status === 400 || r.status === 422) {
     // Older API surface: version header or return_run_details not accepted -> classic 204 dispatch.
@@ -234,6 +234,7 @@ async function progress(req: Request, env: Env, id: string) {
     ev.extraction = { provider: str(x.provider, 60), model: str(x.model, 120),
       receipt_signature: str(x.receipt_signature, 600), routed_model: str(x.routed_model, 120) };
     ev.commit_date = str(ev.commit_date, 40);
+    ev.checks = ev.checks ?? null; // typed by sanitizeChecks in the store
     ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url }) =>
       ({ title, command, cwd, kind, ready_url }));
   }

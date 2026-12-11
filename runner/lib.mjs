@@ -82,3 +82,33 @@ export function validateSteps(input) {
   }
   return { steps: out, rejected };
 }
+
+/** HackOdisha 6.0 build window (default for the "commits in window" badge). */
+export const DEFAULT_WINDOW = { start: "2026-12-11T18:30:00Z", end: "2026-12-13T06:30:00Z" };
+
+/** "start..end" (ISO-8601 UTC) -> {start,end}; anything else -> the default window. */
+export function parseWindow(s) {
+  const T = "(\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d(?::\\d\\d(?:\\.\\d{1,3})?)?Z)";
+  const m = new RegExp(`^${T}\\.\\.${T}$`).exec(String(s || "").trim());
+  if (!m) return { ...DEFAULT_WINDOW };
+  const a = Date.parse(m[1]), b = Date.parse(m[2]);
+  if (!(a < b) || b - a > 31 * 86400000) return { ...DEFAULT_WINDOW };
+  return { start: new Date(a).toISOString(), end: new Date(b).toISOString() };
+}
+
+/** Commits-in-window badge from commit dates (ISO strings). Pure; unit-tested. */
+export function windowBadge(dates, window) {
+  const a = Date.parse(window.start), b = Date.parse(window.end);
+  const ts = dates.map((d) => Date.parse(d)).filter((t) => Number.isFinite(t)).sort((x, y) => x - y);
+  let before = 0, inside = 0, after = 0;
+  for (const t of ts) { if (t < a) before++; else if (t > b) after++; else inside++; }
+  const state = !ts.length ? "no_commits" : before === 0 && after === 0 ? "all_in_window" : "outside_window";
+  return {
+    total: ts.length, before, inside, after, state,
+    first_at: ts.length ? new Date(ts[0]).toISOString() : null,
+    last_at: ts.length ? new Date(ts[ts.length - 1]).toISOString() : null,
+  };
+}
+
+/** LICENSE-like file at the repository root. */
+export const LICENSE_RE = /^(LICEN[CS]E|COPYING|UNLICENSE)(\.(md|txt|rst))?$/i;

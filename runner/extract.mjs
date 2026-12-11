@@ -1,8 +1,11 @@
 // Job 1 (trusted): resolve the exact SHA, read the README at that SHA, turn the
 // quickstart into at most 6 validated steps. Never clones or runs target code.
 // Provider chain (PLAN 1.8): PRUNE -> Featherless -> Claude -> rule-based -> no_quickstart.
-import { writeFileSync, appendFileSync } from "node:fs";
-import { JOB_ID, log, progress, validateSteps } from "./lib.mjs";
+import { writeFileSync, appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -137,6 +140,27 @@ function markServers(steps, readme) {
 
 let CONTEXT = "";
 
+/** Hackathon checks without running any target code: a blobless, no-checkout clone gives the
+ *  commit history and the root file list. Git hooks are never cloned, so nothing executes. */
+export function hackathonChecks(owner, name, sha, window) {
+  const dir = mkdtempSync(join(tmpdir(), "cs-hist-"));
+  const git = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8", timeout: 90000, maxBuffer: 64 * 1024 * 1024,
+    env: { PATH: process.env.PATH, HOME: dir, GIT_TERMINAL_PROMPT: "0" } });
+  try {
+    git("init", "-q");
+    git("fetch", "-q", "--filter=blob:none", "--no-tags", `https://github.com/${owner}/${name}.git`, sha);
+    const dates = git("log", "--format=%cI", sha).split("\n").filter(Boolean);
+    const files = git("ls-tree", "--name-only", sha).split("\n").filter(Boolean);
+    const lic = files.find((f) => LICENSE_RE.test(f)) ?? null;
+    return { window, commits: windowBadge(dates, window), license: { found: !!lic, file: lic } };
+  } catch (e) {
+    log("hackathon checks failed:", String(e.message).slice(0, 300));
+    return { window, commits: null, license: null, error: "history unavailable" };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 const norm = (x) => x.replace(/\s+/g, " ").trim();
 /** Evidence rule: a model may only pick commands that literally appear in the README; no hidden repairs. */
 export function onlyFromReadme(steps, readme, rejected) {
@@ -150,7 +174,7 @@ export function onlyFromReadme(steps, readme, rejected) {
 
 async function main() {
   const plan = { job_id: JOB_ID, repo_url: REPO_URL, owner: null, name: null, sha: null, commit_date: null,
-    readme_url: null, extraction: { provider: null, model: null, attempts: [] }, steps: [], rejected: [], error: null };
+    readme_url: null, checks: null, extraction: { provider: null, model: null, attempts: [] }, steps: [], rejected: [], error: null };
   const m = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(REPO_URL);
   try {
     if (!m) throw new Error("bad repo_url");
@@ -162,8 +186,9 @@ async function main() {
     const cj = await c.json();
     plan.sha = cj.sha;
     plan.commit_date = cj.commit?.committer?.date ?? null;
+    plan.checks = hackathonChecks(m[1], m[2], plan.sha, parseWindow(process.env.WINDOW));
     const rr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/readme?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
-    if (rr.status === 404) throw new Error("no README found at this commit");
+    if (rr.status === 404) { plan.checks.quickstart = false; throw new Error("no README found at this commit"); }
     if (!rr.ok) throw new Error(`README fetch ${rr.status}`);
     const readme = await rr.text();
     plan.readme_url = `https://github.com/${m[1]}/${m[2]}/blob/${plan.sha}/README.md`;
@@ -195,6 +220,7 @@ async function main() {
       plan.extraction.attempts.push({ provider: "rule-based", outcome: v.steps.length ? "ok" : "no fenced commands" });
       plan.steps = v.steps; plan.rejected = v.rejected;
     }
+    plan.checks.quickstart = plan.steps.length > 0;
   } catch (e) {
     plan.error = String(e.message);
     log("extract error:", plan.error);
@@ -204,7 +230,7 @@ async function main() {
   for (const s of plan.steps) log(`  [${s.kind}] ${s.command}`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `step_count=${plan.steps.length}\n`);
   if (plan.sha) {
-    await progress(1, { event: "running", source_sha: plan.sha, commit_date: plan.commit_date,
+    await progress(1, { event: "running", source_sha: plan.sha, commit_date: plan.commit_date, checks: plan.checks,
       extraction: { provider: plan.extraction.provider, model: plan.extraction.model,
         receipt_signature: plan.extraction.receipt_signature ?? null, routed_model: plan.extraction.routed_model ?? null },
       steps: plan.steps.map(({ title, command, cwd, kind, ready_url }) => ({ title, command, cwd, kind, ready_url })) }, "coldstart");

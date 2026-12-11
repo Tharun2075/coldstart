@@ -45,7 +45,7 @@ export function buildFinal(plan, result, env = {}) {
   const body = {
     job_id: JOB_ID || plan?.job_id, run_id: String(RUN_ID), run_attempt: String(RUN_ATTEMPT),
     run_url: `https://github.com/${process.env.GITHUB_REPOSITORY || "Tharun2075/coldstart"}/actions/runs/${RUN_ID}`,
-    status, source_sha: plan?.sha ?? null, commit_date: plan?.commit_date ?? null,
+    status, source_sha: plan?.sha ?? null, commit_date: plan?.commit_date ?? null, checks: plan?.checks ?? null,
     extraction: plan ? { provider: plan.extraction?.provider ?? null, model: plan.extraction?.model ?? null,
       receipt_signature: plan.extraction?.receipt_signature ?? null, routed_model: plan.extraction?.routed_model ?? null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,

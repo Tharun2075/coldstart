@@ -16,6 +16,11 @@ on:
         description: Public GitHub repository URL
         required: true
         type: string
+      window:
+        description: Hackathon window start..end (ISO UTC) for the commits badge
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -27,6 +32,7 @@ concurrency:
 env:
   JOB_ID: ${{ inputs.job_id }}
   REPO_URL: ${{ inputs.repo_url }}
+  WINDOW: ${{ inputs.window }}
   COLDSTART_API: ${{ vars.COLDSTART_API }}
 
 jobs:

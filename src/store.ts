@@ -3,7 +3,7 @@
 // A single instance ("global") serialises every write, and transactionSync gives
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
-import { cleanStepEvent, finalBindingError, startedCold, TERMINAL } from "./validate";
+import { cleanStepEvent, finalBindingError, sanitizeChecks, startedCold, TERMINAL } from "./validate";
 export { TERMINAL };
 
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
@@ -16,6 +16,9 @@ export interface Payload {
   state_version: number;
   repo: { url: string; owner: string; name: string; sha: string | null; commit_date: string | null };
   extraction: Record<string, unknown> | null;
+  window: { start: string; end: string };
+  checks: ReturnType<typeof sanitizeChecks>;
+  batch_id: string | null;
   steps: any[];
   first_failure: any | null;
   final_screenshot: string | null;
@@ -77,7 +80,8 @@ export class Store extends DurableObject {
 
   /** Create a job if rate limit, active cap and dedupe allow it. */
   createJob(a: { job_id: string; repo_url: string; owner: string; name: string; ip_hash: string;
-                 card_url: string; max_active: number; max_per_hour: number }) {
+                 card_url: string; max_active: number; max_per_hour: number;
+                 window: { start: string; end: string } }) {
     const now = Date.now();
     const repo_key = `${a.owner}/${a.name}`.toLowerCase();
     return this.ctx.storage.transactionSync(() => {
@@ -100,7 +104,7 @@ export class Store extends DurableObject {
       const p: Payload = {
         schema_version: 1, job_id: a.job_id, status: "queued", started_cold: null, state_version: 1,
         repo: { url: a.repo_url, owner: a.owner, name: a.name, sha: null, commit_date: null },
-        extraction: null, steps: [], first_failure: null, final_screenshot: null,
+        extraction: null, window: a.window, checks: null, batch_id: null, steps: [], first_failure: null, final_screenshot: null,
         run_id: null, run_url: null, card_url: a.card_url, needs_review: false, error: null,
         created_at: iso, updated_at: iso,
       };
@@ -181,6 +185,7 @@ export class Store extends DurableObject {
         p.status = "running";
         p.repo.sha = ev.source_sha; p.repo.commit_date = ev.commit_date ?? null;
         p.extraction = ev.extraction;
+        p.checks = sanitizeChecks(ev.checks);
         p.steps = (ev.steps ?? []).map((s: any, i: number) => ({ ...s, index: i, status: "pending" }));
         const key = `${row.repo_key}@${ev.source_sha}`;
         const card = this.one(`SELECT version FROM cards WHERE card_key=?`, key);
@@ -217,6 +222,7 @@ export class Store extends DurableObject {
       p.repo.sha = f.source_sha ?? p.repo.sha;
       p.repo.commit_date = f.commit_date ?? p.repo.commit_date;
       p.extraction = f.extraction ?? p.extraction;
+      p.checks = f.checks ? sanitizeChecks(f.checks) : p.checks;
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;
       p.final_screenshot = f.final_screenshot ?? null;

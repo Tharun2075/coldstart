@@ -43,10 +43,23 @@ function verdict(p) {
   add("Repository", el("a", { href: repo.url, rel: "noopener", text: `${repo.owner}/${repo.name}` }));
   if (repo.sha) add("Commit", el("a", { href: `${repo.url}/tree/${repo.sha}`, rel: "noopener", text: repo.sha }));
   const ex = p.extraction;
-  if (ex && ex.provider) add("Steps read by", ex.provider === "rule-based extractor" ? "rule-based extractor (no AI)" : `${ex.provider} · ${ex.model || "unknown model"}${ex.routed_model ? ` (routed: ${ex.routed_model})` : ""}`);
+  if (ex && ex.provider) add("Steps extracted by", providerLine(ex));
   if (p.run_url) add("Runner log", el("a", { href: p.run_url, rel: "noopener", text: "GitHub Actions run" }));
   sec.append(dl);
   return sec;
+}
+
+const PROVIDER_NAME = { prune: "Prune", featherless: "Featherless AI", claude: "Claude" };
+/** "Steps extracted by <provider> (<model>)"; Prune adds its routed model and receipt. */
+function providerLine(ex) {
+  if (ex.provider === "rule-based extractor") return "rule-based extractor (no AI model answered)";
+  let t = `${PROVIDER_NAME[ex.provider] || ex.provider} (${ex.model || "unknown model"})`;
+  if (ex.provider === "prune") {
+    t += " via Prune gateway";
+    if (ex.routed_model) t += `, routed_model ${ex.routed_model}`;
+    if (ex.receipt_signature) t += `, receipt signature: ${String(ex.receipt_signature).slice(0, 12)}…`;
+  }
+  return t;
 }
 
 function typeInto(node, text) {
@@ -88,8 +101,45 @@ function stepItem(s, i) {
     el("span", { class: `chip ${st}`, text: CHIP[st] || st })));
 }
 
+const fmt = (iso) => (iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "?");
+
+/** Commits-in-window text from the trusted extract job's counts. */
+function commitsBadge(k) {
+  if (!k) return { cls: "unknown", text: "Commits in window: not checked" };
+  if (k.state === "no_commits") return { cls: "unknown", text: "Commits in window: no commits found" };
+  if (k.state === "all_in_window") return { cls: "ok", text: `Commits in window: all ${k.total} in window` };
+  const parts = [];
+  if (k.before) parts.push(`${k.before} commit${k.before === 1 ? "" : "s"} before window`);
+  if (k.after) parts.push(`${k.after} after`);
+  return { cls: "bad", text: `Commits in window: ${k.inside} of ${k.total} · ${parts.join(" · ")}` };
+}
+
+function checksSection(p) {
+  const c = p.checks;
+  const sec = el("section", { class: "checks", "aria-label": "Hackathon checks" },
+    el("h2", { class: "sub", text: "Hackathon checks" }));
+  if (!c) {
+    sec.append(el("p", { class: "empty", text: TERMINAL.includes(p.status) ? "Hackathon checks were not recorded for this run." : "Reading the commit history (no code runs for this)…" }));
+    return sec;
+  }
+  const b = commitsBadge(c.commits);
+  const yn = (v) => (v === true ? "yes" : v === false ? "no" : "not checked");
+  const row = el("div", { class: "badges" },
+    el("span", { class: `badge ${b.cls}`, text: b.text }),
+    el("span", { class: `badge ${c.license?.found ? "ok" : c.license ? "bad" : "unknown"}`, text: `LICENSE found: ${yn(c.license?.found)}${c.license?.file ? ` (${c.license.file})` : ""}` }),
+    el("span", { class: `badge ${c.quickstart ? "ok" : c.quickstart === false ? "bad" : "unknown"}`, text: `README has quickstart: ${yn(c.quickstart)}` }));
+  sec.append(row);
+  const w = c.window || p.window;
+  const k = c.commits;
+  const facts = [];
+  if (w) facts.push(`Window ${fmt(w.start)} → ${fmt(w.end)}`);
+  if (k?.first_at) facts.push(`first commit ${fmt(k.first_at)}, last ${fmt(k.last_at)} (committer dates, default branch)`);
+  if (facts.length) sec.append(el("p", { class: "step-facts", text: facts.join(" · ") }));
+  return sec;
+}
+
 function render(p) {
-  const card = el("div", { class: "card" }, verdict(p));
+  const card = el("div", { class: "card" }, verdict(p), checksSection(p));
   if (p.first_failure) {
     const f = p.first_failure;
     card.append(el("section", {}, el("div", { class: "failure" },
