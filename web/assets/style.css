@@ -160,7 +160,7 @@ a.sample:hover { border-color: var(--accent); }
 .g-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
 .g-head h2 { font-size: 24px; }
 .g-count { color: var(--muted); margin: 0; font-size: 15px; }
-.filters { display: flex; gap: 8px; margin: 16px 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .filter { font: 14px var(--body); background: none; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; cursor: pointer; }
 .filter.on { color: var(--ink); border-color: var(--ink); font-weight: 600; }
 .g-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
