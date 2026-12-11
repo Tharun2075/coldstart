@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <title>ColdStart: does the README actually start?</title>
-<meta name="description" content="Paste a public GitHub repo. ColdStart runs its README quickstart on a clean runner and shows the evidence.">
+<meta name="description" content="ColdStart runs a repo's README on a clean machine and shows every step pass or fail.">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
@@ -16,30 +16,65 @@
 <div class="wrap">
   <header class="top">
     <a class="brand" href="/"><img src="/assets/logo-mark.svg" alt="" width="28" height="28">ColdStart</a>
-    <nav><a href="https://github.com/Tharun2075/coldstart">Source</a></nav>
+    <nav><a href="/batch">Batch check</a> <a href="#gallery">Gallery</a> <a href="https://github.com/Tharun2075/coldstart">Source</a></nav>
   </header>
   <main>
     <section class="hero">
-      <h1>A summary says it works. <em>ColdStart shows it running.</em></h1>
-      <p class="lede">Paste a public GitHub repo. We follow its README quickstart, step by step, on a brand-new machine and publish what happened: every command, its exit code, the log, and a screenshot if it starts a server.</p>
+      <h1 class="wide-h">ColdStart runs a repo's README on a clean machine and shows <em>every step pass or fail.</em></h1>
+
+      <div class="split" aria-label="An AI summary compared with a ColdStart card">
+        <div class="pane guess">
+          <p class="pane-k">An AI summary says</p>
+          <p class="quote">"Looks easy to run. Install with npm and start the dev server."</p>
+          <p class="pane-f">A prediction. Nothing was run.</p>
+        </div>
+        <div class="pane proof">
+          <p class="pane-k">ColdStart ran it <span class="mono">Tharun2075/coldstart-fixture-broken @ aefcfe3</span></p>
+          <ol class="mini-steps">
+            <li class="bad"><span class="chip failed">exit 127</span><code>npm run dev</code></li>
+          </ol>
+          <pre class="mini-log">sh: 1: vite: not found</pre>
+          <p class="pane-f">Started cold: <strong class="bad-t">no</strong>. The README never runs <code>npm install</code>. <a href="/c/jnspkpvsayax">Open the card</a></p>
+        </div>
+      </div>
+
       <form class="run" id="run-form" novalidate>
         <label for="repo">Public GitHub repository URL</label>
         <input id="repo" name="repo" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo" required>
-        <button class="primary" id="go" type="submit">Paste a repo, run it cold</button>
+        <button class="primary" id="go" type="submit">Run it cold</button>
       </form>
       <div class="form-msg" id="form-msg" role="status" aria-live="polite"></div>
-      <div class="examples">Try:
-        <button type="button" data-repo="https://github.com/Tharun2075/coldstart-fixture-good">coldstart-fixture-good</button>
-        <button type="button" data-repo="https://github.com/Tharun2075/coldstart-fixture-broken">coldstart-fixture-broken</button>
+      <div class="examples">Try a sample:
+        <a class="sample" href="/c/39jgutd2awol">Vite app that starts cold</a>
+        <a class="sample" href="/c/jnspkpvsayax">README that forgets npm install</a>
+        <button type="button" data-repo="https://github.com/Tharun2075/coldstart-fixture-good">or run the good one again</button>
       </div>
+      <p class="judge-link"><a href="/batch">Judging a hackathon? Check 10 repos at once.</a> Commits in the window, LICENSE and quickstart checked too.</p>
     </section>
+
+    <section class="gallery" id="gallery" aria-labelledby="g-h">
+      <div class="g-head">
+        <h2 id="g-h">Real runs, already finished</h2>
+        <p class="g-count" id="g-count" aria-live="polite"></p>
+      </div>
+      <div class="filters" role="group" aria-label="Filter the gallery">
+        <button type="button" class="filter on" data-f="all" aria-pressed="true">All</button>
+        <button type="button" class="filter" data-f="yes" aria-pressed="false">Starts cold</button>
+        <button type="button" class="filter" data-f="no" aria-pressed="false">Fails cold</button>
+      </div>
+      <div id="g-list" class="g-list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+    </section>
+
     <section class="how" aria-label="How it works">
       <div><h3>1. Read</h3><p>The README at one exact commit is turned into at most six shell steps. Only commands written in the README are kept.</p></div>
       <div><h3>2. Run cold</h3><p>Each step runs on a fresh GitHub Actions machine as an unprivileged user, with no secrets and a two-minute limit.</p></div>
       <div><h3>3. Show</h3><p>A public card with the verdict <em>started cold: yes / no / incomplete</em>, the first failing step and its real error.</p></div>
     </section>
   </main>
-  <p class="note">ColdStart runs public code on a throwaway machine. Please do not submit repositories that are sensitive or malicious. HackOdisha 6.0 prototype by Dr. Tharun Reddy Kandukuri. MIT licence.</p>
+  <footer class="note">
+    <p>Built at HackOdisha 6.0 on Devfolio by Dr. Tharun Reddy Kandukuri (solo). Steps are extracted through the Prune gateway first, with Claude as fallback; each card names the model that answered. <a href="https://github.com/Tharun2075/coldstart">Source on GitHub</a>, MIT licence.</p>
+    <p>ColdStart runs public code on a throwaway machine. Please do not submit repositories that are sensitive or malicious.</p>
+  </footer>
 </div>
 <script src="/assets/landing.js" defer></script>
 </body>
