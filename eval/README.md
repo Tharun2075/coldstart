@@ -58,6 +58,12 @@ was already full or their label was unclear: dundee/gdu, fastify/fastify and ver
 - **prune_coverage**: the one-pass draft, plus a second Prune call (`runner/coverage.mjs`) that
   reads the full line-numbered README. A fixed rule in code turns its report into a verdict: any
   finding, `complete != true`, or a failed call means **abstain**.
+- **prune_coverage_v2**: the same, with the one allowed prompt revision (`COVERAGE_PROMPT=v2`: the runner's
+  tool list, plus "a library's install + usage section is its quickstart"). It is scored on a rerun of the 24
+  (`runs-rerun.jsonl`, both prompts on the same drafts) and on 8 held-out READMEs (`labels-holdout.json`,
+  committed before any run; `runs-holdout.jsonl`). v2 did not beat v1 on the held-out set, so production keeps v1.
+
+`node scripts/eval-score.mjs` also writes `web/assets/prune-eval.json` (arm summaries only), which the /prune page renders.
 - Each Prune arm runs twice on identical input (run 1, then run 2), which measures Prune's
   cache miss against its cache hit.
 

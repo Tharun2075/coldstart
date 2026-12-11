@@ -145,3 +145,16 @@ if (ho) {
 if (existsSync(join(EVAL, "NOTES.md"))) md += "\n" + readFileSync(join(EVAL, "NOTES.md"), "utf8");
 writeFileSync(join(EVAL, "RESULTS.md"), md);
 console.log(md.split("\n## Per case")[0]);
+
+// Static copy for the /prune page (web/assets/prune-eval.json): arm summaries only, no README text or plans.
+const KEEP = ["scored", "exact_plans", "exact_rate", "required_step_recall", "recall_counts", "correct_abstentions", "false_readme_blame_risk",
+  "over_abstentions", "calls", "cache_hits", "cache_misses", "p50_ms_miss", "p50_ms_hit", "p50_ms_all_calls", "receipts",
+  "cost_with_prune_usd", "cost_without_prune_usd", "cost_with_prune_usd_incl_draft"];
+const slim = (r, arms) => r && { tag: r.tag, model: r.model, cases: r.cases, arms: Object.fromEntries(arms.filter((a) => r.arms[a]?.ran)
+  .map((a) => [a, Object.fromEntries(KEEP.filter((k) => r.arms[a][k] !== undefined).map((k) => [k, r.arms[a][k]]))])) };
+const totalCost = [results, rr, ho].filter(Boolean).flatMap((r) => Object.values(r.arms)).reduce((s, a) => s + (a.cost_with_prune_usd || 0), 0);
+writeFileSync(join(EVAL, "..", "web", "assets", "prune-eval.json"), JSON.stringify({
+  source: "eval/results.json, eval/results-rerun.json, eval/results-holdout.json", generated_from_runs: [tag, rr?.tag, ho?.tag].filter(Boolean),
+  main: slim(results, ["rules", "prune_one_pass", "prune_coverage"]), rerun: slim(rr, ["prune_coverage", "prune_coverage_v2"]),
+  holdout: slim(ho, ARMS), total_reported_cost_usd: Math.round(totalCost * 1e6) / 1e6,
+}, null, 1) + "\n");
