@@ -1,0 +1,29 @@
+# ColdStart brand check, 2026-12-11T22:25:29Z, commit 26dd354
+# Lock: BRAND.lock v1, byte-identical to the house lock (sha256 4afb0451d600 = 4afb0451d600)
+
+$ brand-check . --lock ~/.workflow/scratch/marketing/brand/coldstart/BRAND.lock --exclude node_modules   (house tool)
+brand-check: PASS coldstart v1 (54 files, 28 colour literals, 0.2s)
+exit 0
+
+$ npm run brand-check   (repo script; the same check runs in npm test as test/brand.test.mjs)
+brand-check (repo): PASS 12 files against 24 BRAND.lock colours, 0 off-lock
+exit 0
+
+Files checked by the repo script:
+  web/assets/batch.js
+  web/assets/card.js
+  web/assets/landing.js
+  web/assets/logo-mark.svg
+  web/assets/prune.js
+  web/assets/style.css
+  web/batch.html
+  web/card.html
+  web/index.html
+  web/prune.html
+  web/security.html
+  README.md
+
+Colour literals in web/assets/*.css (every one a lock token):
+  #00BF4D #0B3D22 #0F172A #15803D #1E293B #334155 #475569 #4ADE80 #94A3B8 #B45309 #C2410C #CBD5E1 #DC2626 #DCFCE7 #F1F5F9 #F87171 #F8FAFC #FBBF24 #FF6B4A #FFFFFF 
+
+Off-lock colours found: 0, so no colour needed fixing.
