@@ -197,7 +197,9 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   const b = st === "failed" ? blameOf(p.first_failure) : null;
   // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
   // On any failed run an incomplete coverage result is grey not_verified (it never touches a passing run).
-  if (st === "failed" && p.coverage?.verdict === "incomplete") {
+  // Our own known-fault fixtures are exempt: their README fault is ground truth we wrote, and coverage v1 reports
+  // "the README forgets X" as incomplete (live 2026-12-11, card db9gz7wuyrwa), which is the fault itself, not a bad plan.
+  if (st === "failed" && p.coverage?.verdict === "incomplete" && !README_VERDICT_REPOS.has(repoKey(p))) {
     const why = (Array.isArray(p.coverage.reasons) ? p.coverage.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 3).join("; ");
     return { outcome: "not_verified", started_cold: "unknown", proof: null,
       reason: `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}` };

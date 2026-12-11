@@ -13,7 +13,7 @@ const INCOMPLETE = { verdict: "incomplete", reasons: ["omitted prerequisite: Mon
 
 test("incomplete coverage turns README blame and missing-tool blame into not_verified with the coverage reasons", () => {
   for (const b of ["readme", "prerequisite"]) {
-    const v = verdictOf(failed(b, INCOMPLETE));
+    const v = verdictOf(failed(b, INCOMPLETE, { owner: "someone", name: "app" }));
     assert.equal(v.outcome, "not_verified");
     assert.equal(v.started_cold, "unknown");
     assert.match(String(v.reason), /coverage check found the plan incomplete \(omitted prerequisite: MongoDB; cannot execute \(database\): yarn dev\)/);
@@ -60,7 +60,7 @@ test("public card carries coverage and the reported extraction cost", () => {
 
 test("merge rule: incomplete coverage on any failed run is grey not_verified; on a probed server pass it changes nothing", () => {
   for (const b of ["environment", undefined]) {
-    const v = verdictOf(failed(b as any, INCOMPLETE));
+    const v = verdictOf(failed(b as any, INCOMPLETE, { owner: "someone", name: "app" }));
     assert.equal(v.outcome, "not_verified"); assert.equal(v.started_cold, "unknown");
   }
   const srv = { status: "passed", repo: { owner: "expressjs", name: "express" }, steps: [{ index: 0, command: "node app.js", status: "passed", kind: "server", http_status: 200, ready_url: "http://127.0.0.1:3000/" }] };
@@ -70,4 +70,11 @@ test("merge rule: incomplete coverage on any failed run is grey not_verified; on
   const card = publicCard({ ...srv, job_id: "j", coverage: INCOMPLETE, first_failure: null, updated_at: "u" } as any);
   assert.equal(card.outcome, "started");
   assert.doesNotMatch(String(card.proof.text), /127\.0\.0\.1/); assert.match(String(card.proof.text), /on the runner's loopback/);
+});
+
+test("our known-fault fixture keeps its red README verdict when coverage v1 reports the README's own gap as incomplete", () => {
+  const cov = { verdict: "incomplete", reasons: ["omitted prerequisite: Node.js dependencies (npm install)", "not complete: The README forgets to install dependencies"] };
+  const v = verdictOf(failed("readme", cov));
+  assert.equal(v.outcome, "readme_problem"); assert.equal(v.started_cold, "no");
+  assert.equal(verdictOf(failed("readme", cov, { owner: "someone", name: "app" })).outcome, "not_verified");
 });
