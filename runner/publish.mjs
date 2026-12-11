@@ -2,6 +2,7 @@
 // recompute the verdict, and send one HMAC-signed final callback. If the execute
 // job produced nothing, synthesise an honest "incomplete" result.
 import { createHmac } from "node:crypto";
+import { decideBlame } from "./blame.mjs";
 import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
@@ -26,6 +27,7 @@ export function buildFinal(plan, result, env = {}) {
       log_tail: typeof r.log_tail === "string" ? tail(r.log_tail, LOG_TAIL) : "",
       screenshot: typeof r.screenshot === "string" && JPEG.test(r.screenshot) ? r.screenshot : null,
       suggestion: typeof r.suggestion === "string" ? r.suggestion.slice(0, 300) : null,
+      ran_in: typeof r.ran_in === "string" && /^[~/][\w./@+-]*$/.test(r.ran_in) ? r.ran_in.slice(0, 200) : null,
     };
   });
   let status, error = null;
@@ -40,7 +42,10 @@ export function buildFinal(plan, result, env = {}) {
 
   const ff = steps.find((s) => s.status === "failed" || s.status === "timed_out");
   const first_failure = ff ? { index: ff.index, title: ff.title, command: ff.command, exit_code: ff.exit_code,
-    status: ff.status, log: tail(ff.log_tail, 4000), suggestion: ff.suggestion } : null;
+    status: ff.status, log: tail(ff.log_tail, 4000), suggestion: ff.suggestion,
+    ...decideBlame(ff, { prereqs: plan?.prereqs ?? "", repoName: plan?.name ?? "" }),
+    blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null } : null;
+  const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;
   const body = {
     job_id: JOB_ID || plan?.job_id, run_id: String(RUN_ID), run_attempt: String(RUN_ATTEMPT),
@@ -49,7 +54,7 @@ export function buildFinal(plan, result, env = {}) {
     extraction: plan ? { provider: plan.extraction?.provider ?? null, model: plan.extraction?.model ?? null,
       receipt_signature: plan.extraction?.receipt_signature ?? null, routed_model: plan.extraction?.routed_model ?? null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
-    steps, first_failure, final_screenshot: finalShot, error,
+    steps, first_failure, final_screenshot: finalShot, error, machine,
   };
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.
   if (JSON.stringify(body).length > MAX_BODY) for (const s of body.steps) if (s.screenshot !== body.final_screenshot) s.screenshot = null;
