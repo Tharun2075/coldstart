@@ -3,6 +3,8 @@
 // validates, enqueues (workflow_dispatch), verifies callbacks and serves state.
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
+import { admit, memo } from "./batch";
+import { allowedEvents, verifyHmacParts } from "./auth";
 import { JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
 
 export { Store };
@@ -95,6 +97,9 @@ async function checkRepo(env: Env, raw: unknown): Promise<RepoCheck> {
   return { ok: true, owner, name, url: `https://github.com/${owner}/${name}` };
 }
 
+/** Repo lookups cached 5 min per isolate (only definite answers: ok / not found / private / too big). */
+const checkRepoCached = (env: Env) => memo((u) => checkRepo(env, u), 5 * 60 * 1000, (r) => r.ok || r.status === 422 || r.status === 400);
+
 async function isAdmin(env: Env, req: Request) {
   const t = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
   if (!env.ADMIN_TOKEN || !t) return false;
@@ -128,15 +133,19 @@ async function createJob(req: Request, env: Env, origin: string, ctx: ExecutionC
   const window = parseWindow(body?.window_start ?? undefined, body?.window_end ?? undefined);
   if (!window) return json({ error: "Window must be two UTC times like 2026-12-11T18:30Z, start before end, at most 31 days apart." }, 400);
   if (!env.GITHUB_TOKEN) return json({ error: "Server is not configured (GitHub token missing)." }, 503);
-  const c = await checkRepo(env, body?.repo_url);
-  if (!c.ok) return json({ error: c.error }, c.status);
+  if (!parseRepoUrl(body?.repo_url)) return json({ error: "Use a public GitHub repository URL like https://github.com/owner/repo (no branches, paths or credentials)." }, 400);
+  const ip_hash = await ipHash(env, req);
+  const s = store(env);
+  const a = await admit([String(body.repo_url)], (n) => s.reserve(ip_hash, n, Number(env.MAX_JOBS_PER_IP_HOUR), false) as any,
+    checkRepoCached(env));
+  if (!a.ok) return json({ error: RATE_MSG(a.left) }, 429, { "retry-after": "600" });
+  const c = a.results[0];
+  if (!c.ok) { await s.refund(ip_hash, 1); return json({ error: c.error }, c.status); }
   const job_id = newJobId();
-  const res = await store(env).createJobs({
+  const res = await s.createJobs({
     repos: [{ owner: c.owner, name: c.name, url: c.url, job_id, card_url: `${origin}/c/${job_id}` }],
-    ip_hash: await ipHash(env, req), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR), admin: await isAdmin(env, req),
-    window, batch_id: null,
+    ip_hash, reserved: 1, window, batch_id: null,
   });
-  if (!res.ok) return json({ error: RATE_MSG(res.left) }, 429, { "retry-after": "600" });
   const id = res.job_ids[0];
   for (const p of res.payloads) await kvPut(env, p);
   await pump(env);
@@ -158,7 +167,13 @@ async function createBatch(req: Request, env: Env, origin: string) {
   if (!uniq.length) return json({ error: "Paste at least one public GitHub repository URL, one per line." }, 400);
   if (uniq.length > MAX_BATCH) return json({ error: `At most ${MAX_BATCH} repositories per batch (you pasted ${uniq.length}).` }, 400);
   if (!env.GITHUB_TOKEN) return json({ error: "Server is not configured (GitHub token missing)." }, 503);
-  const checks = await Promise.all(uniq.map((u) => checkRepo(env, u)));
+  const ip_hash = await ipHash(env, req);
+  const s = store(env);
+  const admin = await isAdmin(env, req); // admin skips only the per-IP limit, never the 4-active cap
+  // Quota first: a refused batch makes zero GitHub API calls.
+  const a = await admit(uniq, (n) => s.reserve(ip_hash, n, Number(env.MAX_JOBS_PER_IP_HOUR), admin) as any, checkRepoCached(env));
+  if (!a.ok) return json({ error: RATE_MSG(a.left) + " A batch counts as one run per repository." }, 429, { "retry-after": "600" });
+  const checks = a.results;
   const good = checks.filter((c): c is Extract<RepoCheck, { ok: true }> => c.ok);
   const seen = new Set<string>();
   const repos = good.filter((c) => !seen.has(c.url.toLowerCase()) && seen.add(c.url.toLowerCase())).map((c) => {
@@ -166,11 +181,9 @@ async function createBatch(req: Request, env: Env, origin: string) {
     return { owner: c.owner, name: c.name, url: c.url, job_id, card_url: `${origin}/c/${job_id}` };
   });
   const rejected = checks.filter((c) => !c.ok).map((c) => ({ url: c.url, error: (c as any).error }));
-  if (!repos.length) return json({ error: "None of the pasted repositories can be run.", rejected }, 422);
+  if (!repos.length) { await s.refund(ip_hash, uniq.length); return json({ error: "None of the pasted repositories can be run.", rejected }, 422); }
   const batch_id = "b" + newJobId();
-  const res = await store(env).createJobs({ repos, ip_hash: await ipHash(env, req), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR),
-    admin: await isAdmin(env, req), window, batch_id, rejected });
-  if (!res.ok) return json({ error: RATE_MSG(res.left) + " A batch counts as one run per repository." }, 429, { "retry-after": "600" });
+  const res = await s.createJobs({ repos, ip_hash, reserved: uniq.length, window, batch_id, rejected });
   for (const p of res.payloads) await kvPut(env, p);
   await pump(env);
   return json({ batch_id, batch_url: `${origin}/b/${batch_id}`, status_url: `${origin}/api/batches/${batch_id}`,
@@ -304,8 +317,7 @@ async function progress(req: Request, env: Env, id: string) {
   ev.run_url = `https://github.com/${env.RUNNER_REPO}/actions/runs/${claims.run_id}`;
   // Audience per trust level: only the trusted extract job ("coldstart") may post "running"
   // (SHA, extraction, plan); the execute job ("coldstart-exec") may post step events only.
-  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  const allowed = aud.includes("coldstart") ? ["running"] : aud.includes("coldstart-exec") ? ["step"] : [];
+  const allowed = allowedEvents(claims.aud);
   if (!allowed.includes(ev.event)) return json({ error: `event '${ev.event}' not allowed for this token audience` }, 403);
   if (ev.event === "running") {
     // Keep only typed plan fields; the step list is rendered on a public page.
@@ -324,17 +336,8 @@ async function progress(req: Request, env: Env, id: string) {
 }
 
 async function verifyHmac(env: Env, req: Request, raw: string) {
-  if (!env.CALLBACK_HMAC_SECRET) return false;
-  const ts = req.headers.get("x-coldstart-timestamp") ?? "";
-  const sig = req.headers.get("x-coldstart-signature") ?? "";
-  if (!/^\d{9,11}$/.test(ts) || Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false;
-  const m = /^v1=([0-9a-f]{64})$/.exec(sig);
-  if (!m) return false;
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(env.CALLBACK_HMAC_SECRET),
-    { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  const bytes = new Uint8Array(m[1].match(/../g)!.map((h) => parseInt(h, 16)));
-  // subtle.verify compares in constant time.
-  return crypto.subtle.verify("HMAC", key, bytes, new TextEncoder().encode(`${ts}.${raw}`));
+  return verifyHmacParts(env.CALLBACK_HMAC_SECRET, req.headers.get("x-coldstart-timestamp") ?? "",
+    req.headers.get("x-coldstart-signature") ?? "", raw);
 }
 
 const FINAL_STATUSES = ["passed", "failed", "incomplete", "no_quickstart"];

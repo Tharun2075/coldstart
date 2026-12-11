@@ -3,6 +3,7 @@
 // A single instance ("global") serialises every write, and transactionSync gives
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
+import { casCard, findOpenJob, refundQuota, reserveQuota } from "./db";
 import { cleanStepEvent, finalBindingError, sanitizeChecks, startedCold, TERMINAL } from "./validate";
 export { TERMINAL };
 
@@ -96,28 +97,30 @@ export class Store extends DurableObject {
     };
   }
 
-  /** Create one or more jobs (a batch counts as its jobs against the per-IP hourly limit; admin skips
-   *  only that limit). New jobs start as "waiting"; pump() dispatches them, at most max_active at once.
-   *  A repo that already has an open job reuses it. */
-  createJobs(a: { repos: NewRepo[]; ip_hash: string; max_per_hour: number; admin: boolean;
+  /** Reserve per-IP quota BEFORE any GitHub lookup (a batch counts as one run per URL). */
+  reserve(ip_hash: string, n: number, max_per_hour: number, admin: boolean) {
+    return this.ctx.storage.transactionSync(() =>
+      reserveQuota(this.sql, ip_hash, Math.floor(Date.now() / 3600000), n, max_per_hour, admin));
+  }
+
+  refund(ip_hash: string, n: number) {
+    this.ctx.storage.transactionSync(() => refundQuota(this.sql, ip_hash, Math.floor(Date.now() / 3600000), n));
+  }
+
+  /** Create jobs after quota was reserved. New jobs start as "waiting"; pump() dispatches them,
+   *  at most max_active at once. An open job for the same repo AND window is reused; unused
+   *  reserved quota is refunded. */
+  createJobs(a: { repos: NewRepo[]; ip_hash: string; reserved: number;
                   window: { start: string; end: string }; batch_id: string | null; rejected?: unknown[] }) {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       this.expireStale(now);
-      const hour = Math.floor(now / 3600000);
       const fresh: NewRepo[] = [], ids: string[] = [], dup: boolean[] = [];
       for (const r of a.repos) {
-        const d = this.one(`SELECT job_id FROM runs WHERE repo_key=? AND ${OPEN}`, `${r.owner}/${r.name}`.toLowerCase());
-        if (d) { ids.push(d.job_id as string); dup.push(true); } else { fresh.push(r); ids.push(r.job_id); dup.push(false); }
+        const d = findOpenJob(this.sql, `${r.owner}/${r.name}`.toLowerCase(), a.window);
+        if (d) { ids.push(d); dup.push(true); } else { fresh.push(r); ids.push(r.job_id); dup.push(false); }
       }
-      const used = (this.one(`SELECT n FROM rate WHERE ip_hash=? AND hour=?`, a.ip_hash, hour)?.n as number) ?? 0;
-      if (!a.admin && fresh.length && used + fresh.length > a.max_per_hour)
-        return { ok: false as const, error: "rate_limited", left: Math.max(0, a.max_per_hour - used) };
-      if (fresh.length) {
-        this.sql.exec(`INSERT INTO rate(ip_hash,hour,n) VALUES(?,?,?)
-                       ON CONFLICT(ip_hash,hour) DO UPDATE SET n=n+?`, a.ip_hash, hour, fresh.length, fresh.length);
-        this.sql.exec(`DELETE FROM rate WHERE hour < ?`, hour - 24);
-      }
+      refundQuota(this.sql, a.ip_hash, Math.floor(now / 3600000), a.reserved - fresh.length);
       const payloads: Payload[] = [];
       fresh.forEach((r, i) => {
         const iso = new Date(now + i).toISOString();
@@ -130,7 +133,7 @@ export class Store extends DurableObject {
       if (a.batch_id)
         this.sql.exec(`INSERT INTO batches VALUES(?,?,?,?,?,?)`, a.batch_id, now, JSON.stringify(a.window),
           JSON.stringify(ids), JSON.stringify(a.rejected ?? []), a.ip_hash);
-      return { ok: true as const, job_ids: ids, duplicate: dup, payloads };
+      return { job_ids: ids, duplicate: dup, payloads };
     });
   }
 
@@ -307,18 +310,9 @@ export class Store extends DurableObject {
         const base = (row.base_card_version as number | null) ?? 0;
         const now = new Date().toISOString();
         const cand = { ...p, state_version: (row.state_version as number) + 1, started_cold: startedCold(p.status) };
-        let won = false;
-        if (base === 0) {
-          won = this.sql.exec(`INSERT INTO cards(card_key,version,job_id,payload_json,needs_review,updated_at)
-                               VALUES(?,1,?,?,0,?) ON CONFLICT(card_key) DO NOTHING`,
-                               key, job_id, JSON.stringify(cand), now).rowsWritten > 0;
-        } else {
-          won = this.sql.exec(`UPDATE cards SET version=version+1, job_id=?, payload_json=?, needs_review=0, updated_at=?
-                               WHERE card_key=? AND version=?`, job_id, JSON.stringify(cand), now, key, base).rowsWritten > 0;
-        }
+        const won = casCard(this.sql, key, base, job_id, JSON.stringify(cand), now);
         if (!won) {
-          // Stale or racing writer: keep the winning payload, flag both for a human.
-          this.sql.exec(`UPDATE cards SET needs_review=1, updated_at=? WHERE card_key=?`, now, key);
+          // Stale or racing writer: casCard kept the winning payload and flagged it for a human.
           review = 1;
           p.needs_review = true;
         }
