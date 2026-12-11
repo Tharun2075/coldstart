@@ -82,3 +82,19 @@ test("prune receipt fields: cache_hit, gateway provider and latency are kept fro
   assert.equal(r.r.gateway_provider, "gemini");
   assert.ok(Number.isFinite(r.r.latency_ms));
 });
+
+test("prune: one retry on timeout, none on a 403 block", async () => {
+  const ok = { ok: true, status: 200, json: async () => ({ model: "m", choices: [{ message: { content: '{"steps":[{"command":"npm i"}]}' } }] }) };
+  let n = 0;
+  const f = async () => { if (++n === 1) throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); return ok; };
+  const r = await runChain(buildChain({ PRUNE_API_KEY: "k" }, "ctx", f));
+  assert.equal(r.name, "prune"); assert.equal(n, 2);
+  let m = 0;
+  const g = async () => { m++; return { ok: false, status: 403, text: async () => "<title>Blocked</title>" }; };
+  const e = await runChain(buildChain({ PRUNE_API_KEY: "k" }, "ctx", g));
+  assert.equal(e.name, null); assert.equal(m, 1);
+  let k = 0;
+  const h = async () => { k++; throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); };
+  await runChain(buildChain({ PRUNE_API_KEY: "k" }, "ctx", h));
+  assert.equal(k, 2); // retried once, then falls through
+});

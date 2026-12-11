@@ -77,7 +77,12 @@ export function replyText(b) {
 }
 
 // Provider calls take an injectable fetch so the chain order is unit-tested without network.
-// No retries: a 429/5xx or timeout falls through to the next provider at once.
+// A timeout is retried once (Prune latency spikes: 25s cut off two live runs); 403/429/5xx fall through at once.
+export const PRUNE_TIMEOUT_MS = 40000;
+const isTimeout = (e) => e?.name === "TimeoutError" || /aborted due to timeout|timed out/i.test(String(e?.message));
+export async function retryOnTimeout(fn) {
+  try { return await fn(); } catch (e) { if (!isTimeout(e)) throw e; return await fn(); }
+}
 /** Card text when Prune Shield refuses the README (the README is untrusted input). Same string in src/validate.ts. */
 export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt injection)";
 
@@ -127,7 +132,7 @@ async function claude(f, env, context) {
 /** Ordered provider chain: Prune (if PRUNE_API_KEY) -> Featherless (key + model) -> Claude. */
 export function buildChain(env, context, f = fetch) {
   const chain = [];
-  if (env.PRUNE_API_KEY) chain.push(["prune", () => openAiCompat(f, "prune", env.PRUNE_BASE_URL || "https://api.withprune.com/v1", env.PRUNE_API_KEY, env.PRUNE_MODEL || "auto", context, 25000, pruneHeaders(env, "coldstart-extract"))]);
+  if (env.PRUNE_API_KEY) chain.push(["prune", () => retryOnTimeout(() => openAiCompat(f, "prune", env.PRUNE_BASE_URL || "https://api.withprune.com/v1", env.PRUNE_API_KEY, env.PRUNE_MODEL || "auto", context, PRUNE_TIMEOUT_MS, pruneHeaders(env, "coldstart-extract")))]);
   if (env.FEATHERLESS_API_KEY && env.FEATHERLESS_MODEL) chain.push(["featherless", () => openAiCompat(f, "featherless", "https://api.featherless.ai/v1", env.FEATHERLESS_API_KEY, env.FEATHERLESS_MODEL, context, 45000)]);
   if (env.ANTHROPIC_API_KEY) chain.push(["claude", () => claude(f, env, context)]);
   return chain;
