@@ -56,6 +56,7 @@ function verdict(p) {
   if (!TERMINAL.includes(p.status)) sec.append(el("p", { class: "status-line" }, el("span", { class: "pulse", "aria-hidden": "true" }), p.status === "waiting" && p.ahead ? `Waiting for a free runner: ${p.ahead} job${p.ahead === 1 ? "" : "s"} ahead. ColdStart runs 4 at a time.` : STATUS_TEXT[p.status] || p.status));
   else if (p.status === "no_quickstart") sec.append(el("p", { class: "status-line", text: "No runnable quickstart commands were found in the README, so nothing was run." }));
   if (p.error && p.status !== "passed") sec.append(el("p", { class: "state-msg", text: p.error }));
+  if (p.judge_action) sec.append(el("p", { class: "status-line" }, el("strong", { text: "Judge action: " }), p.judge_action));
   if (p.needs_review) sec.append(el("p", { class: "state-msg error", text: "Another run of this commit finished at the same time; this card is flagged for a human check." }));
 
   const dl = el("dl", { class: "meta" });
@@ -237,6 +238,8 @@ function render(p) {
   if (!steps.length) sec.append(el("p", { class: "empty", text: TERMINAL.includes(p.status) ? "No steps were run." : "Reading the README at the exact commit…" }));
   else sec.append(el("ol", { class: "steps" }, steps.map(stepItem)));
   card.append(sec);
+  const man = manifestSection(p);
+  if (man) card.append(man);
   if (TERMINAL.includes(p.status)) {
     const copy = el("button", { class: "ghost", type: "button", text: "Copy share link" });
     copy.addEventListener("click", async () => {
@@ -250,6 +253,28 @@ function render(p) {
   }
   app.replaceChildren(card);
   document.title = `${p.repo?.owner}/${p.repo?.name}: ${titleWord(p)} · ColdStart`;
+}
+
+const dur = (n) => (n >= 60000 ? `${Math.floor(n / 60000)} min ${Math.round((n % 60000) / 1000)} s` : `${(n / 1000).toFixed(1)} s`);
+/** W3 run manifest: only the fields the run recorded (the API leaves out any it does not have). */
+function manifestSection(p) {
+  const m = p.manifest;
+  if (!m) return null;
+  const dl = el("dl", { class: "meta" });
+  const add = (k, v) => { if (v) dl.append(el("dt", { text: k }), el("dd", {}, v)); };
+  if (m.commit_sha) add("Commit SHA", el("code", { text: m.commit_sha }));
+  if (m.readme_sha256) add("README sha256", el("code", { text: `${m.readme_sha256}…` }));
+  if (m.tools) add("Tool versions", m.tools);
+  const t = m.timing || {};
+  const tp = [];
+  if (t.queue_ms != null) tp.push(`queue ${dur(t.queue_ms)} (waiting for a free runner)`);
+  if (t.start_ms != null) tp.push(`start ${dur(t.start_ms)} (machine start, README read, step plan)`);
+  if (t.exec_ms != null) tp.push(`exec ${dur(t.exec_ms)} (README steps, measured on the runner)`);
+  if (t.total_ms != null) tp.push(`total ${dur(t.total_ms)}`);
+  if (tp.length) add("Time", tp.join(" · "));
+  if (m.probe) add("Probe", `${m.probe.result}${m.probe.at ? ` at ${m.probe.at}` : ""}`);
+  if (!dl.children.length) return null;
+  return el("section", { class: "manifest", "aria-label": "Run manifest" }, el("h2", { class: "sub", text: "Run manifest" }), dl);
 }
 
 /** Fueler proof-of-work block: copyable markdown + JSON link. Honest: it never posts anywhere. */

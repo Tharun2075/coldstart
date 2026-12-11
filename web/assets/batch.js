@@ -73,10 +73,11 @@ function render(b) {
     el("h1", { class: "page-h", text: `Batch check: ${c.finished} of ${c.total} finished` }),
     el("p", { class: "lede-s", text: `${c.started ?? c.started_cold} started cold, ${c.smoke_passed ?? 0} CLI smoke check passed (not an app start), ${c.failed_cold} did not start cold, ${c.inconclusive_runner ?? 0} not decided (our runner, not counted)${c.waiting ? `, ${c.waiting} waiting for a runner (4 run at a time)` : ""}. Window ${fmt(b.window.start)} → ${fmt(b.window.end)} UTC.` }));
   const table = el("table", { class: "batch" },
-    el("thead", {}, el("tr", {}, ["Repository", "Started cold", "First failing step", "Commits in window", "Licence", "Card"].map((h) => el("th", { scope: "col", text: h })))),
+    el("thead", {}, el("tr", {}, ["Repository", "Started cold", "Judge action", "First failing step", "Commits in window", "Licence", "Card"].map((h) => el("th", { scope: "col", text: h })))),
     el("tbody", {}, b.rows.map((r) => el("tr", {},
       el("td", { "data-h": "Repository" }, el("a", { href: r.repo_url, rel: "noopener", text: r.repo })),
       el("td", { "data-h": "Started cold" }, cold(r)),
+      el("td", { "data-h": "Judge action" }, el("span", { class: r.judge_action ? "" : "empty", text: r.judge_action || (TERMINAL.includes(r.status) ? "–" : "wait for the run") })),
       el("td", { "data-h": "First failing step" }, r.first_failure
         ? el("div", {}, el("code", { text: r.first_failure.command }), r.first_failure.line ? el("div", { class: "err-line", text: r.first_failure.line }) : null)
         : el("span", { class: "empty", text: TERMINAL.includes(r.status) ? (["started", "smoke_passed", "security_selftest", "steps_passed"].includes(r.outcome) ? "none" : "–") : "…" })),

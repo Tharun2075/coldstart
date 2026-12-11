@@ -155,6 +155,23 @@ const repoKey = (p: any) => `${p?.repo?.owner ?? ""}/${p?.repo?.name ?? ""}`.toL
 /** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
 export const readmeVerdictAllowed = (key: string) => README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(String(key).toLowerCase());
 export const EVIL_FIXTURE = "tharun2075/coldstart-fixture-evil";
+/** W3: what a judge should do with a row, worded from the outcome. Never an automatic fail:
+ *  even a red README fault is "flag for human review". */
+export const JUDGE_ACTION: Record<Outcome, string> = {
+  started: "Ran cold; open the app proof",
+  smoke_passed: "CLI only; check the app by hand if it matters",
+  steps_passed: "Installed only; check the app by hand if it matters",
+  security_selftest: "Our own security fixture; nothing to judge",
+  readme_problem: "Flag for human review: README step missing",
+  needs_tool: "Flag for human review: README prerequisite missing",
+  inconclusive_runner: "Not decided; check by hand",
+  not_verified: "Not decided; check by hand",
+  no_quickstart: "No quickstart to run",
+};
+export function judgeAction(outcome: unknown): string | null {
+  return (OUTCOMES as readonly unknown[]).includes(outcome) ? JUDGE_ACTION[outcome as Outcome] : null;
+}
+
 export const SMOKE_LABEL = "CLI/library smoke check passed, not an app start";
 
 /** Card text when Prune Shield refuses a README as a prompt injection (same string in runner/extract.mjs). */

@@ -167,4 +167,5 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           EXTRACT_RESULT: ${{ needs.extract.result }}
           EXECUTE_RESULT: ${{ needs.execute.result }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: node runner/publish.mjs plan/plan.json result/result.json

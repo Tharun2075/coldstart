@@ -1,7 +1,7 @@
 // Job 3 (trusted): read the plan and the (untrusted) execute result as DATA only,
 // recompute the verdict, and send one HMAC-signed final callback. If the execute
 // job produced nothing, synthesise an honest "incomplete" result.
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { decideBlame } from "./blame.mjs";
 import { SHIELD_REASON } from "./extract.mjs";
 import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
@@ -88,6 +88,19 @@ export function buildFinal(plan, result, env = {}) {
   return body;
 }
 
+/** W3 run manifest: sha256 of the README GitHub serves at the extracted SHA (the same API and ref the
+ *  extract job read). Trusted job, no repo code involved. Any failure leaves the digest out (null). */
+export async function readmeDigest(plan, f = fetch, token = process.env.GITHUB_TOKEN) {
+  if (!plan?.owner || !plan?.name || !/^[0-9a-f]{40}$/.test(plan?.sha || "")) return null;
+  try {
+    const r = await f(`https://api.github.com/repos/${plan.owner}/${plan.name}/readme?ref=${plan.sha}`, {
+      headers: { accept: "application/vnd.github.raw+json", "user-agent": "coldstart", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+      signal: AbortSignal.timeout(15000) });
+    if (!r.ok) return null;
+    return createHash("sha256").update(Buffer.from(await r.arrayBuffer())).digest("hex");
+  } catch { return null; }
+}
+
 async function send(body) {
   const raw = JSON.stringify(body);
   for (const wait of [0, 2, 5, 10]) {
@@ -110,6 +123,8 @@ async function send(body) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const body = buildFinal(plan, result, process.env);
+  body.readme_sha256 = await readmeDigest(plan);
+  log(`readme sha256 ${body.readme_sha256 ?? "not available"}`);
   log(`verdict ${body.status}; steps ${body.steps.map((s) => s.status).join(",")}`);
   if (!(await send(body))) process.exit(1);
 }

@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
 import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
@@ -48,6 +48,39 @@ function publicFailure(f: any, outcome: string | null) {
   };
 }
 
+const TERMINAL_DONE = ["passed", "failed", "incomplete"];
+const ms = (a: unknown, b: unknown) => {
+  const x = Date.parse(String(a ?? "")), y = Date.parse(String(b ?? ""));
+  return Number.isFinite(x) && Number.isFinite(y) && y >= x ? y - x : undefined;
+};
+
+/** W3 run manifest: only fields this run really recorded; a missing one is left out, never guessed.
+ *  commit_sha (extracted SHA), readme_sha256 (first 12 hex of the README GitHub serves at that SHA, hashed by
+ *  the trusted publish job), tools (baseline versions read before any repo code), timing (server clock:
+ *  queue_ms waiting for a free runner slot, start_ms GitHub Actions start + README read + step plan,
+ *  exec_ms sum of the runner's measured step times, total_ms request to final result), probe (the HTTP check). */
+export function runManifest(p: any) {
+  const m: Record<string, unknown> = {};
+  if (typeof p?.repo?.sha === "string" && /^[0-9a-f]{40}$/.test(p.repo.sha)) m.commit_sha = p.repo.sha;
+  if (typeof p?.readme_sha256 === "string" && /^[0-9a-f]{64}$/.test(p.readme_sha256)) m.readme_sha256 = p.readme_sha256.slice(0, 12);
+  if (typeof p?.machine === "string" && p.machine) m.tools = str(p.machine, 300);
+  const t = p?.timing ?? {}, steps: any[] = Array.isArray(p?.steps) ? p.steps : [];
+  const timing: Record<string, number> = {};
+  const q = ms(p?.created_at, t.dispatched_at); if (q !== undefined) timing.queue_ms = q;
+  const st = ms(t.dispatched_at, t.running_at); if (st !== undefined) timing.start_ms = st;
+  const timed = steps.filter((s) => Number.isInteger(s?.duration_ms));
+  if (timed.length && TERMINAL_DONE.includes(p?.status)) timing.exec_ms = timed.reduce((a, s) => a + s.duration_ms, 0);
+  const tot = ms(p?.created_at, t.finished_at); if (tot !== undefined) timing.total_ms = tot;
+  if (Object.keys(timing).length) m.timing = timing;
+  if (TERMINAL_DONE.includes(p?.status) && steps.length) {
+    const srv = steps.find((s) => s?.kind === "server");
+    if (!srv) m.probe = { result: "not probed: the README plan has no server step" };
+    else if (Number.isInteger(srv.http_status)) m.probe = { result: `HTTP ${srv.http_status}`, at: runnerText(srv.ready_url_hit ?? srv.ready_url, 200) };
+    else m.probe = { result: `no HTTP answer recorded (server step ${str(srv.status, 20) || "not run"})` };
+  }
+  return Object.keys(m).length ? m : null;
+}
+
 /** GET /api/cards/:id and GET /api/jobs/:id: what card.js renders, nothing more. */
 export function publicCard(p: any, ahead?: number) {
   const v = verdictOf(p);
@@ -55,6 +88,7 @@ export function publicCard(p: any, ahead?: number) {
   return {
     job_id: p.job_id, status: p.status, state_version: p.state_version,
     outcome: v.outcome, started_cold: v.started_cold, proof: publicProof(v.proof), verdict_reason: runnerText(v.reason),
+    judge_action: judgeAction(v.outcome), manifest: runManifest(p),
     ...(ahead !== undefined ? { ahead } : {}),
     repo: { url: p.repo?.url, owner: p.repo?.owner, name: p.repo?.name, sha: p.repo?.sha ?? null },
     window: p.window ?? null, checks: p.checks ?? null,
@@ -83,7 +117,7 @@ export function publicRow(p: any, ahead = 0) {
   return {
     job_id: p.job_id, repo: `${p.repo.owner}/${p.repo.name}`, repo_url: p.repo.url, sha: p.repo.sha,
     status: p.status, outcome: v.outcome, started_cold: v.started_cold, proof: publicProof(v.proof),
-    verdict_reason: runnerText(v.reason, 200), ahead,
+    verdict_reason: runnerText(v.reason, 200), judge_action: judgeAction(v.outcome), ahead,
     first_failure: ff ? { index: ff.index, command: scrubbed(ff.command, 300), exit_code: ff.exit_code ?? null, status: str(ff.status, 20),
       line: runnerText(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""))!.trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
       blame: shownBlame(ff, v.outcome), reason: runnerText(ff.reason, 200),
@@ -96,7 +130,7 @@ export function publicRow(p: any, ahead = 0) {
 
 /** Keys a gallery row may carry; a stored KV document written before the allowlist is cut down to these on read.
  *  started_cold is left out: the gallery shows the outcome chip, and started_cold only restates it (ArgosX low). */
-export const PUBLIC_ROW_KEYS = ["job_id", "repo", "repo_url", "sha", "status", "outcome", "proof", "verdict_reason", "ahead",
+export const PUBLIC_ROW_KEYS = ["job_id", "repo", "repo_url", "sha", "status", "outcome", "proof", "verdict_reason", "judge_action", "ahead",
   "first_failure", "steps", "commits", "license", "quickstart", "provider", "has_screenshot", "updated_at"] as const;
 export function publicGalleryDoc(doc: any) {
   const rows = (Array.isArray(doc?.rows) ? doc.rows : []).map((r: any) => {
@@ -109,7 +143,8 @@ export function publicGalleryDoc(doc: any) {
     if (typeof o.verdict_reason === "string") o.verdict_reason = runnerText(o.verdict_reason, 200);
     const ff = o.first_failure as any;
     if (ff && typeof ff === "object") o.first_failure = { ...ff, line: runnerText(ff.line, 200), reason: runnerText(ff.reason, 200) };
-    return gateStoredRow(o);
+    const g = gateStoredRow(o);
+    return { ...g, judge_action: judgeAction(g.outcome) }; // worded from the outcome after today's gates
   });
   return { generated_at: doc?.generated_at ?? null, counts: galleryCounts(rows as any), rows };
 }

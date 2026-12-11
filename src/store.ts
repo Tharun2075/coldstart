@@ -30,6 +30,10 @@ export interface Payload {
   steps: any[];
   first_failure: any | null;
   machine?: string | null;
+  /** W3 run manifest: sha256 hex of the README GitHub serves at this commit (trusted publish job). */
+  readme_sha256?: string | null;
+  /** W3 run manifest: server clock times, recorded by this Store (never sent by the runner). */
+  timing?: { dispatched_at?: string; running_at?: string; finished_at?: string };
   final_screenshot: string | null;
   run_id: string | null;
   run_url: string | null;
@@ -156,6 +160,7 @@ export class Store extends DurableObject {
       return rows.map((row) => {
         const p = JSON.parse(row.payload_json) as Payload;
         p.status = "queued";
+        p.timing = { ...(p.timing ?? {}), dispatched_at: new Date(now).toISOString() };
         const saved = this.save(row, p, { created_ms: now }); // the 12-min run timer starts at dispatch
         return saved;
       });
@@ -267,6 +272,7 @@ export class Store extends DurableObject {
       if (ev.event === "running") {
         if (row.status !== "queued") return { code: 409, error: "running already recorded" };
         p.status = "running";
+        p.timing = { ...(p.timing ?? {}), running_at: new Date().toISOString() };
         p.repo.sha = ev.source_sha; p.repo.commit_date = ev.commit_date ?? null;
         p.extraction = ev.extraction;
         p.coverage = sanitizeCoverage(ev.coverage);
@@ -315,6 +321,8 @@ export class Store extends DurableObject {
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;
       p.machine = typeof f.machine === "string" ? f.machine.slice(0, 300) : null;
+      p.readme_sha256 = typeof f.readme_sha256 === "string" && /^[0-9a-f]{64}$/.test(f.readme_sha256) ? f.readme_sha256 : null;
+      p.timing = { ...(p.timing ?? {}), finished_at: new Date().toISOString() };
       p.final_screenshot = f.final_screenshot ?? null;
       p.error = f.error ?? null;
       let review = 0;
