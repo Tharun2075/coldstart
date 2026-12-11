@@ -16,7 +16,7 @@ const ghHeaders = (accept = "application/vnd.github+json") => ({
   ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
 });
 
-const SYSTEM = `You turn a README's quickstart into shell steps that a fresh Ubuntu machine (Node 20+, Python 3, git; repository already cloned, current directory = repository root) should run to start the project.
+const SYSTEM = `You turn a README's quickstart into shell steps that a fresh Ubuntu machine (Node 20+ with npm, pnpm and yarn, Python 3, Go, git; repository already cloned, current directory = repository root) should run to start the project.
 Return ONLY a JSON object: {"steps":[{"title":"...","command":"...","cwd":".","timeout_seconds":120,"kind":"command|server","ready_url":"http://127.0.0.1:PORT/"}]}
 Rules:
 - Copy commands VERBATIM from the README, in README order. NEVER add a command that is not written in the README, even if the project obviously needs it (if the README skips an install step, do NOT add one: we are testing the README as written).

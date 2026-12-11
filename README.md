@@ -100,7 +100,8 @@ ColdStart executes arbitrary public code, so a run is split into three jobs:
   A step is kept only if its command is written verbatim in the README, so no hidden "repair" commands.
   It also computes the hackathon checks (commits in window, LICENSE, quickstart) from a blobless clone
   without running any code. It never runs the target repository.
-- **execute** (untrusted, no secrets): clones that exact SHA and runs each step as a separate,
+- **execute** (untrusted, no secrets): the clean machine is GitHub's `ubuntu-latest` image (Node, npm, Python 3, Go, git)
+  plus pnpm and yarn; nothing from the target repo is pre-installed. It clones that exact SHA and runs each step as a separate,
   unprivileged `coldstart` OS user with a cleared environment (no tokens, no OIDC request variables).
   The loopback screenshot runs as the same user with Chrome's sandbox on.
 - **publish** (trusted): reads the execute result as data, recomputes the verdict, signs the final callback.

@@ -89,6 +89,11 @@ jobs:
       - name: Prepare isolated user and screenshot tool (before any target code)
         run: |
           sudo useradd --create-home --shell /bin/bash coldstart
+          # Baseline "clean machine" = ubuntu-latest image + the common JS package managers
+          # (the image has no pnpm; a pnpm README should not fail only for that).
+          command -v pnpm >/dev/null || sudo npm install -g --no-audit --no-fund pnpm@9 >/dev/null
+          command -v yarn >/dev/null || sudo npm install -g --no-audit --no-fund yarn >/dev/null
+          echo "baseline: node $(node -v), pnpm $(pnpm -v), yarn $(yarn -v), $(python3 -V), $(go version | cut -d' ' -f3)"
           sudo chmod 700 /home/runner || true
           mkdir -p "$RUNNER_TEMP/cs-result" && chmod 700 "$RUNNER_TEMP/cs-result"
           # Screenshot tool lives outside the runner's home so `coldstart` can run it.
