@@ -3,8 +3,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { galleryCounts } from "../src/validate.ts";
 
-test("gallery counts: started cold / failed cold / incomplete add up to total", () => {
-  const c = galleryCounts([{ started_cold: "yes" }, { started_cold: "no" }, { started_cold: "yes" }, { started_cold: "incomplete" }, { started_cold: null }]);
-  assert.deepEqual(c, { total: 5, started_cold: 2, failed_cold: 1, incomplete: 2 });
-  assert.deepEqual(galleryCounts([]), { total: 0, started_cold: 0, failed_cold: 0, incomplete: 0 });
+test("gallery counts: an environment fault is never counted against the repo", () => {
+  const c = galleryCounts([
+    { status: "passed", started_cold: "yes" },
+    { status: "failed", started_cold: "no", first_failure: { blame: "readme" } },
+    { status: "failed", started_cold: "no", first_failure: { blame: "prerequisite" } },
+    { status: "failed", started_cold: "no", first_failure: { blame: "environment" } },
+    { status: "incomplete", started_cold: "incomplete" },
+    { status: "no_quickstart", started_cold: null },
+  ]);
+  assert.deepEqual(c, { total: 6, started_cold: 1, readme_problem: 1, needs_tool: 1, runner_problem: 2, no_quickstart: 1,
+    failed_cold: 3, incomplete: 2 });
+  assert.equal(c.started_cold + c.readme_problem + c.needs_tool + c.runner_problem + c.no_quickstart, c.total);
+  assert.equal(galleryCounts([]).total, 0);
 });

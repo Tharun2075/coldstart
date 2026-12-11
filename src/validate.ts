@@ -45,6 +45,7 @@ export function sanitizeSteps(steps: any[]) {
     duration_ms: int(s?.duration_ms),
     log_tail: (str(s?.log_tail, 1_000_000) ?? "").slice(-MAX_LOG),
     screenshot: typeof s?.screenshot === "string" && JPEG_RE.test(s.screenshot) ? s.screenshot : null,
+    ran_in: typeof s?.ran_in === "string" && /^[~/][\w./@+-]*$/.test(s.ran_in) ? s.ran_in.slice(0, 200) : null,
   }));
 }
 
@@ -97,10 +98,22 @@ export function parseRepoUrl(raw: unknown): [string, string] | null {
   return [m[1], m[2]];
 }
 
-/** Counts shown on the landing page ("14 of 24 started cold"). */
-export function galleryCounts(rows: { started_cold: string | null }[]) {
+export const BLAMES = ["readme", "prerequisite", "environment"] as const;
+export type Blame = (typeof BLAMES)[number];
+/** Blame decided by the trusted publish job's rules; anything else is unknown. */
+export const blameOf = (ff: any): Blame | null => (BLAMES.includes(ff?.blame) ? ff.blame : null);
+
+/** Honest counts for the landing page: an environment fault (ours) is never counted against the repo.
+ *  Runner problems = failures we blame on our runner + runs that ended incomplete. */
+export function galleryCounts(rows: { status?: string; started_cold: string | null; first_failure?: any }[]) {
+  const failed = rows.filter((r) => r.started_cold === "no");
+  const by = (b: Blame) => failed.filter((r) => blameOf(r.first_failure) === b).length;
   return { total: rows.length, started_cold: rows.filter((r) => r.started_cold === "yes").length,
-    failed_cold: rows.filter((r) => r.started_cold === "no").length,
+    readme_problem: failed.filter((r) => { const b = blameOf(r.first_failure); return b === "readme" || b === null; }).length,
+    needs_tool: by("prerequisite"),
+    runner_problem: by("environment") + rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no" && r.status !== "no_quickstart").length,
+    no_quickstart: rows.filter((r) => r.status === "no_quickstart").length,
+    failed_cold: failed.length,
     incomplete: rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no").length };
 }
 

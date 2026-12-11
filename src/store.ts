@@ -28,6 +28,7 @@ export interface Payload {
   batch_id: string | null;
   steps: any[];
   first_failure: any | null;
+  machine?: string | null;
   final_screenshot: string | null;
   run_id: string | null;
   run_url: string | null;
@@ -302,6 +303,7 @@ export class Store extends DurableObject {
       p.checks = f.checks ? sanitizeChecks(f.checks) : p.checks;
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;
+      p.machine = typeof f.machine === "string" ? f.machine.slice(0, 300) : null;
       p.final_screenshot = f.final_screenshot ?? null;
       p.error = f.error ?? null;
       let review = 0;

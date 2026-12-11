@@ -5,7 +5,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
 import { admit, memo } from "./batch";
 import { allowedEvents, verifyHmacParts } from "./auth";
-import { fuelerExport, galleryCounts, JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
+import { blameOf, fuelerExport, galleryCounts, JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
 
 export { Store };
 
@@ -197,7 +197,9 @@ function summary(p: Payload, ahead = 0) {
     job_id: p.job_id, repo: `${p.repo.owner}/${p.repo.name}`, repo_url: p.repo.url, sha: p.repo.sha,
     status: p.status, started_cold: p.started_cold, ahead,
     first_failure: ff ? { index: ff.index, command: ff.command, exit_code: ff.exit_code, status: ff.status,
-      line: String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null } : null,
+      line: String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
+      blame: blameOf(ff), reason: str(ff.reason, 200) } : null,
+    machine: str((p as any).machine, 300),
     steps: (p.steps ?? []).map((s: any) => ({ command: s.command, status: s.status ?? "pending" })),
     commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
     provider: (p.extraction as any)?.provider ?? null, model: (p.extraction as any)?.model ?? null,
