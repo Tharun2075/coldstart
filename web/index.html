@@ -72,6 +72,7 @@
       <div class="filters" role="group" aria-label="Filter the gallery">
         <button type="button" class="filter on" data-f="all" aria-pressed="true">All</button>
         <button type="button" class="filter" data-f="yes" aria-pressed="false">Starts cold</button>
+        <button type="button" class="filter" data-f="smoke" aria-pressed="false">CLI smoke check</button>
         <button type="button" class="filter" data-f="steps" aria-pressed="false">Installed / tests passed</button>
         <button type="button" class="filter" data-f="readme" aria-pressed="false">README problem</button>
         <button type="button" class="filter" data-f="tool" aria-pressed="false">Needs extra tool</button>
@@ -83,7 +84,7 @@
     <section class="how" aria-label="How it works">
       <div><h3>1. Read</h3><p>The README at one exact commit is turned into at most six shell steps. Only commands written in the README are kept.</p></div>
       <div><h3>2. Run cold</h3><p>Each step runs on a fresh GitHub Actions machine as an unprivileged user, with no secrets and a two-minute limit.</p></div>
-      <div><h3>3. Show</h3><p>A public card with one verdict: <em>started cold</em> (with the proof: HTTP code or exit 0), <em>did not start cold</em> (README lines quoted), or <em>not decided</em> when our runner was the problem.</p></div>
+      <div><h3>3. Show</h3><p>A public card with one verdict: <em>started cold</em> (only when the local server answered an HTTP probe; an exit-0 command is shown apart as a CLI smoke check), <em>did not start cold</em> (README lines quoted), or <em>not decided</em> when our runner was the problem.</p></div>
     </section>
   </main>
   <footer class="note">

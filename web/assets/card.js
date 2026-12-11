@@ -30,6 +30,8 @@ const secs = (ms) => (ms == null ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).
 // One outcome per card (CONTRACT.md "outcome"). Only readme_problem and needs_tool are red.
 const OUTCOME = {
   started: { cls: "yes", lead: "Started cold: ", word: "yes" },
+  smoke_passed: { cls: "steps", lead: "", word: "CLI smoke check passed" },
+  security_selftest: { cls: "steps", lead: "", word: "Security self-test passed" },
   steps_passed: { cls: "steps", lead: "", word: "Installed / tests passed" },
   readme_problem: { cls: "no", lead: "", word: "Did not start cold" },
   needs_tool: { cls: "no", lead: "", word: "Did not start cold" },
@@ -173,17 +175,21 @@ function render(p) {
   const card = el("div", { class: "card" }, verdict(p), checksSection(p));
   if (p.first_failure) {
     const f = p.first_failure;
-    card.append(el("section", {}, el("div", { class: `failure ${f.blame === "environment" ? "undecided" : ""}` },
+    // Colour and label come from the outcome: red only for a README fault or a missing tool.
+    const fault = p.outcome === "readme_problem" || p.outcome === "needs_tool";
+    const shown = (f.blame === "readme" && p.outcome !== "readme_problem") || (f.blame === "prerequisite" && p.outcome !== "needs_tool") ? null : f.blame;
+    card.append(el("section", {}, el("div", { class: `failure ${fault ? "" : "undecided"}` },
       el("h2", { text: `First failure: step ${f.index + 1}` }),
       el("div", { class: "cmd", text: f.command || "" }),
       f.log ? el("pre", { class: "log", text: clean(f.log).split("\n").slice(-12).join("\n") }) : null,
-      f.blame ? el("p", { class: `blame ${BLAME_LABEL[f.blame] ? f.blame : ""}` }, el("strong", { text: `${BLAME_LABEL[f.blame] || "Fault"}: ` }), f.reason || "") : null,
-      f.blame === "environment" ? el("p", { class: "blame-sub", text: "ColdStart could not decide this one; it is not counted against the repository." }) : null,
+      shown ? el("p", { class: `blame ${BLAME_LABEL[shown] ? shown : ""}` }, el("strong", { text: `${BLAME_LABEL[shown] || "Fault"}: ` }), f.reason || "") : null,
+      !fault && shown !== "environment" ? el("p", { class: "blame-sub", text: "Not verified: this is not counted against the repository." }) : null,
+      shown === "environment" ? el("p", { class: "blame-sub", text: "ColdStart could not decide this one; it is not counted against the repository." }) : null,
       f.evidence && f.evidence.length ? el("blockquote", { class: "evidence", "aria-label": "README lines" },
         el("p", { class: "blame-sub", text: "From the README at this commit:" }),
         f.evidence.map((l) => el("div", { class: "cmd", text: `line ${l.n}: ${l.text}` }))) : null,
       f.evidence_note ? el("p", { class: "blame-sub", text: f.evidence_note }) : null,
-      f.suggestion && f.blame === "readme" ? el("p", { class: "suggest" }, el("strong", { text: "Suggestion: " }), f.suggestion) : null,
+      f.suggestion && p.outcome === "readme_problem" ? el("p", { class: "suggest" }, el("strong", { text: "Suggestion: " }), f.suggestion) : null,
       f.blame_note ? el("p", { class: "blame-sub", text: `${f.blame_note} (a hint only; the fault above comes from fixed rules).` }) : null)));
   }
   const steps = p.steps || [];
