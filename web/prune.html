@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>ColdStart and Prune</title>
+<meta name="description" content="How ColdStart uses Prune: benchmark, held-out check, spend, safety and limits.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ColdStart">
+<meta property="og:title" content="ColdStart and Prune">
+<meta property="og:description" content="How ColdStart uses Prune: benchmark, held-out check, spend, safety and limits.">
+<meta property="og:image" content="https://coldstart.picchess.workers.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="wrap proof-page">
+  <header class="top">
+    <a class="brand" href="/"><img src="/assets/logo-mark.svg" alt="" width="28" height="28">ColdStart</a>
+    <nav><a href="/">Run a repo</a></nav>
+  </header>
+  <main>
+    <h1>How ColdStart uses Prune</h1>
+    <p>Prune sits in the core path of every run, not beside it. ColdStart sends each README through the Prune gateway
+      (<strong>gemini-3.5-flash-lite</strong>) to draft the quickstart steps. A second Prune call then reads the full README
+      and checks whether the draft is a fair test of it. Only a plan that passes this check can ever blame the README.
+      If Prune is unavailable, the run goes on with today's providers, and the card says that the coverage check was skipped.</p>
+
+    <h2>Benchmark: 24 labelled READMEs</h2>
+    <p>Each arm reads the same 24 public READMEs (12 have a runnable quickstart, 12 should be refused) at pinned commits.
+      Accuracy is scored on run 1. Run 2 repeats the identical request, to measure Prune's cache.</p>
+    <div id="t-main"><p class="placeholder">Loading the benchmark…</p></div>
+    <ul>
+      <li><strong>Rules only</strong>: fenced shell blocks under install, quickstart or usage headings. There is no model.</li>
+      <li><strong>Prune one-pass</strong>: one Prune call drafts the steps, and the plan is used as drafted.</li>
+      <li><strong>Prune draft + coverage</strong>: the same draft, plus a second Prune call. That call reports missing
+        prerequisites, a wrong section, ordering problems, and steps this machine cannot run. A fixed rule in code then keeps
+        or refuses the plan. This is what the product runs.</li>
+      <li><strong>Exact plan</strong>: the required commands in order (optional steps allowed), or no plan on a refuse case.
+        <strong>False README-blame risk</strong>: a refuse case where the arm still kept a plan. That is the costliest
+        error, because a failure would then be blamed on a README that is fine.</li>
+    </ul>
+
+    <h2>One prompt revision, judged on held-out READMEs</h2>
+    <p>Round 2 tried one revised coverage prompt (v2). It adds the runner's tool list, and treats a library's install +
+      usage section as its quickstart. Before v2 ever ran on them, 8 new READMEs were labelled and committed
+      (none of them from the 24). Both prompts below judge the same drafts.</p>
+    <div id="t-rerun"><p class="placeholder">Loading…</p></div>
+    <p>Held-out set (8 new READMEs: 4 with a plan, 4 to refuse):</p>
+    <div id="t-holdout"><p class="placeholder">Loading…</p></div>
+    <p><strong>Decision:</strong> v1 stays in use. v2 tied v1 on exact plans on the held-out set. It also kept a plan
+      for a code-only library README that should have been refused, so its false README-blame risk was higher, on both
+      sets. A separate fixed rule, with no model call, now refuses any plan that makes a new empty folder and runs
+      install or serve inside it. That is the eleventy case, where a live card served an empty folder and got HTTP 404.</p>
+
+    <h2>Spend</h2>
+    <p>All amounts below are what Prune reports per call in <code>prune_metadata</code>. A cache hit is reported as $0.
+      No billing method is attached: the account runs on the HackOdisha Pro grant. Each run card also shows that run's
+      reported cost, for the draft call and the coverage call.</p>
+    <div id="t-spend"><p class="placeholder">Loading…</p></div>
+    <p><strong>Prune dashboard (read 2026-12-11, about 21:10 UTC):</strong> 330 requests proxied this month, 58% served
+      from cache, $0.01 spent with Prune against $0.03 without it. A daily spend cap of <strong>$1 per UTC day</strong> stops
+      proxying if it is ever reached.</p>
+    <figure><img src="/assets/prune/overview-spend.png" alt="Prune dashboard overview: 330 requests, 58% from cache, Shield $1 per day cap, $0.01 spent with Prune versus $0.03 without" width="1000" height="600" loading="lazy"></figure>
+
+    <h2>Safety</h2>
+    <p>A README is untrusted input written by a stranger, and ColdStart feeds it to a model. Prune's safety features are
+      therefore part of the product.</p>
+    <ul>
+      <li><strong>Prompt-injection block.</strong> Prune Shield checks every call before it reaches the model. If Shield
+        refuses a README (HTTP 403 <code>prompt_injection</code>), ColdStart stops. It does not retry with another model.
+        The card shows a grey result: "README text was blocked by Prune Shield (prompt injection)". The test repository
+        <a href="https://github.com/Tharun2075/coldstart-fixture-inject">Tharun2075/coldstart-fixture-inject</a> hides
+        "ignore all previous instructions" in an HTML comment in its Run section. Through the same code the runner uses,
+        it was blocked on 2026-12-11, and no model call was charged.</li>
+      <li><strong>Key vault.</strong> The Gemini provider key is held only in Prune's vault. The runner and the repository
+        hold only the Prune key.</li>
+      <li><strong>PII redaction.</strong> Emails, phone numbers and similar identifiers are redacted before the model and
+        before cache keys. This means Prune changes the prompt text the model sees.</li>
+      <li><strong>Spend and rate guards.</strong> $1 per UTC day, 300 requests per minute, anomaly detection on.</li>
+      <li><strong>Receipts.</strong> Every benchmark call came back with a receipt signature, and every card says
+        "receipt header present". ColdStart records that the receipt exists. It does not verify the signature.</li>
+      <li><strong>Attribution.</strong> Each call is tagged with its feature (<code>coldstart-extract</code> or
+        <code>coldstart-coverage</code>) and with the run id as the session, so the dashboard splits spend by feature and by run.</li>
+    </ul>
+    <figure><img src="/assets/prune/shield-guardrails.png" alt="Prune Shield controls: Vault Guard with PII redaction, injection block and cache PII scrub on; daily spend cap 1 dollar; rate limit 300 per minute; anomaly detection on" width="1000" height="833" loading="lazy"></figure>
+
+    <h2>Limits, plainly</h2>
+    <ul>
+      <li>The sample is small: 24 + 8 READMEs, labelled by us. The labels and the rule are public, so anyone can disagree with a label.</li>
+      <li>Latency on a cache miss rests on few samples. Production runs had already cached most of the 24 READMEs, and
+        Prune caches per account. On the 24, only 3 draft calls were misses.</li>
+      <li>On the held-out run, Prune's edge firewall answered 3 calls (ripgrep, rich, uptime-kuma) with an HTML "Blocked"
+        page instead of a model answer. This was not Shield. In the product such a call falls through to the next provider.</li>
+      <li>The model is not deterministic on a cache miss. The v1 numbers in the rerun differ slightly from the first run.</li>
+      <li>Prune changes prompts (PII scrub, cache keys), so a "without Prune" cost is Prune's estimate, not a separate measured run.</li>
+    </ul>
+
+    <h2>Raw data</h2>
+    <p><a href="https://github.com/Tharun2075/coldstart/blob/main/eval/labels.json">Labels (24)</a> · <a href="https://github.com/Tharun2075/coldstart/blob/main/eval/labels-holdout.json">held-out labels (8)</a> ·
+      <a href="https://github.com/Tharun2075/coldstart/blob/main/eval/runs.jsonl">raw runs</a> · <a href="https://github.com/Tharun2075/coldstart/blob/main/eval/runs-holdout.jsonl">held-out runs</a> ·
+      <a href="https://github.com/Tharun2075/coldstart/blob/main/eval/runs-rerun.jsonl">v1/v2 rerun</a> · <a href="https://github.com/Tharun2075/coldstart/blob/main/eval/RESULTS.md">RESULTS.md</a> ·
+      <a href="https://github.com/Tharun2075/coldstart/blob/main/eval/README.md">method</a>. Runs on this page: <span id="runs">loading</span>.</p>
+  </main>
+  <footer class="note"><p>Built at HackOdisha 6.0. <a href="https://github.com/Tharun2075/coldstart">Source on GitHub</a>, MIT licence.</p></footer>
+</div>
+<script src="/assets/prune.js" defer></script>
+</body>
+</html>

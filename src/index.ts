@@ -450,6 +450,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/(progress|final)$/.exec(p);
       if (m && req.method === "POST") return m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1], ctx);
       if (/^\/(c|run)\/[a-z0-9-]{4,40}\/?$/.test(p)) return env.ASSETS.fetch(new URL("/card", url));
+      if (p === "/prune" || p === "/prune/") return env.ASSETS.fetch(new URL("/prune", url)); // Prune benchmark proof page
       if (p.startsWith("/api/")) return json({ error: "Not found" }, 404);
       return env.ASSETS.fetch(req);
     } catch (e) {

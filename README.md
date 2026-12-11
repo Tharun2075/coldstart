@@ -145,6 +145,27 @@ errors or returns no steps, and the card then records both attempts.
 
 Live card with a Prune receipt (expressjs/express, server answered HTTP 200): https://coldstart.picchess.workers.dev/c/5ah4dwyc2yyu
 
+### Why Prune
+
+A second Prune call checks every Prune draft against the full README (coverage). A failure counts against the
+README only when the plan passed that check. Shield's injection block stops a README that tries to steer the model:
+ColdStart does not hand it to another model, and the card is grey ("README text was blocked by Prune Shield").
+The fixture `Tharun2075/coldstart-fixture-inject` shows this. Benchmark on 24 labelled READMEs (Prune-reported
+cost; full method, held-out set and limits on [/prune](https://coldstart.picchess.workers.dev/prune) and in
+[eval/RESULTS.md](eval/RESULTS.md)):
+
+| Arm | Exact plans | Correct refusals | False README-blame risk | Over-refusals | p50 miss / hit | Reported cost |
+|---|---:|---:|---:|---:|---:|---:|
+| Rules only | 12/24 | 8/12 | 4/12 | 0/12 | local | $0 |
+| Prune one-pass | 16/24 | 6/12 | 6/12 | 0/12 | 3651 / 246 ms | $0.000332 |
+| Prune draft + coverage (in use) | 18/24 | 11/12 | 1/12 | 3/12 | 2797 / 296 ms | $0.0046 |
+
+Limits: 24 + 8 READMEs, labelled by us. Miss latency rests on few samples, because Prune had already cached most of
+these READMEs. One revised coverage prompt (v2) was tested on 8 held-out READMEs. It did not beat v1, and it raised
+false README-blame risk, so v1 stays. On the held-out set, v1 refused all 4 plan cases: 2 by its own judgment, and 2
+because Prune's edge firewall blocked the coverage call. Prune's own dashboard (2026-12-11) shows $0.01 spent over
+330 requests, 58% from cache, under a $1/day cap.
+
 ## Sponsor technology (honest status)
 
 - **Prune** (LLM gateway): first in the extraction chain when the `PRUNE_API_KEY` secret is set (it is,
