@@ -61,7 +61,10 @@ export function buildFinal(plan, result, env = {}) {
       cache_hit: typeof plan.extraction?.cache_hit === "boolean" ? plan.extraction.cache_hit : null,
       gateway_provider: typeof plan.extraction?.gateway_provider === "string" ? plan.extraction.gateway_provider.slice(0, 40) : null,
       latency_ms: Number.isFinite(plan.extraction?.latency_ms) ? Math.round(plan.extraction.latency_ms) : null,
+      cost_usd: Number.isFinite(plan.extraction?.cost_usd) ? plan.extraction.cost_usd : null,
+      cost_without_prune_usd: Number.isFinite(plan.extraction?.cost_without_prune_usd) ? plan.extraction.cost_without_prune_usd : null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
+    coverage: plan?.coverage && typeof plan.coverage === "object" ? plan.coverage : null,
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.

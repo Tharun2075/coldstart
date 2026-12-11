@@ -1,10 +1,9 @@
 // Coverage pass (PLAN W2): a second Prune call that reads the FULL README next to the draft plan
 // and lists what the draft misses. The model only reports; the verdict is a fixed rule in code:
 // any finding, a "not complete" answer, or a failed/malformed call => abstain (no README blame).
-// Not wired into extract.mjs yet; the product builder does that.
 import { replyText } from "./extract.mjs";
 
-export const COVERAGE_SYSTEM = `You check a draft quickstart plan against the FULL README it came from.
+export const COVERAGE_SYSTEM_V1 = `You check a draft quickstart plan against the FULL README it came from.
 The plan will run on a fresh Ubuntu machine that already has: Node LTS + npm, pnpm and yarn (corepack), bun, Python 3 + pip + uv, Go, make, git. The repository is already cloned and the terminal starts in the repository root. There is NO Docker, NO database server, NO API keys or accounts, NO interactive terminal (nobody can answer prompts), and nobody can write files by hand.
 Tools in that list are present: never report them as missing.
 Return ONLY a JSON object:
@@ -21,6 +20,48 @@ Definitions:
 - cannot_execute: README steps the run needs that this machine cannot do non-interactively: prompts or wizards, secrets/API keys, Docker, databases, GUIs, or creating a file from a code block.
 - complete: true ONLY if running the draft exactly as written on this machine is a fair test of the README, so a failure could be blamed on the README. Otherwise false.
 Output raw JSON only: no markdown fence, no prose.`;
+
+/** What the runner has before any repo code runs (read from the execute job's baseline line). */
+export const BASELINE = [
+  "Ubuntu 26.04, unprivileged user (no sudo)",
+  "Node.js 24 LTS with npm 11; pnpm and yarn through corepack (corepack also installs the pnpm/yarn version a project pins)",
+  "bun 1.x",
+  "Python 3.12 with pip; uv (uv also installs the Python version a project asks for, e.g. requires-python >= 3.13)",
+  "Go 1.26",
+  "make, git, curl",
+];
+
+/** Round 2 (eval/RESULTS.md): v1 plus the baseline with versions and three general rules. */
+export function coverageSystemV2(baseline = BASELINE) {
+  return `You check a draft quickstart plan against the FULL README it came from.
+The plan will run on a fresh machine with this BASELINE (installed, with versions):
+${baseline.map((b) => `- ${b}`).join("\n")}
+The repository is already cloned and the terminal starts in the repository root. There is NO Docker daemon, NO database server, NO API keys or accounts, NO interactive terminal (nobody can answer prompts), and nobody can write files by hand.
+Tools in the BASELINE are present: never report them as missing.
+Return ONLY a JSON object:
+{"omitted_prerequisites":[{"what":"...","readme_lines":"12-14 or null"}],
+ "wrong_section":{"is_wrong":false,"note":"","better_lines":"40-48 or null"},
+ "ordering_problems":[{"note":"..."}],
+ "cannot_execute":[{"command":"...","reason":"interactive|secret|docker|database|file_creation|gui|external_service|other"}],
+ "complete":true,
+ "reason":"one sentence"}
+Definitions:
+- omitted_prerequisites: something the plan needs that is not in the BASELINE and that neither the plan nor the README provides as a command (a missing install line, a missing "go mod init", a tool the README never installs).
+- wrong_section: the draft took commands from the wrong part of the README, when the README has a development/run section for this repository and the draft used another section instead.
+- ordering_problems: steps in the wrong order, a step that depends on a later one, or a step that runs in the wrong directory.
+- cannot_execute: README steps the run needs that this machine cannot do non-interactively: prompts or wizards, secrets/API keys, Docker, databases, GUIs, or creating a file from a code block.
+- complete: true ONLY if running the draft exactly as written on this machine is a fair test of the README, so a failure could be blamed on the README. Otherwise false.
+Judging rules:
+1. Versions. A README requirement such as "Node.js >= 20", "Python 3.8 or later" or "Go 1.22+" is NOT an omitted prerequisite when the BASELINE version meets it, or when a BASELINE tool installs that version itself (uv for Python, corepack for pnpm/yarn). Report a version only when neither is true.
+2. Packages. When the repository is a package (a library, a CLI or a generator) and the README has NO separate section for developing or running this repository, the README's install command plus the usage commands it shows ARE the quickstart: that is not a wrong section. A usage example that exists only as source code to save in a file is still cannot_execute (file_creation), and a generator that asks questions is still cannot_execute (interactive).
+3. Working directory. The plan must run inside the cloned repository. If it makes a new empty directory ("mkdir X" then "cd X") or changes into a directory that no earlier plan step creates, and then installs, builds or serves there, the plan is NOT complete: report it in ordering_problems. A "cd" into a directory that an earlier plan command creates and fills (a generator's output) is fine.
+Output raw JSON only: no markdown fence, no prose.`;
+}
+
+export const COVERAGE_SYSTEM_V2 = coverageSystemV2();
+/** Prompt in use: v2 unless env.COVERAGE_PROMPT === "v1" (see eval/RESULTS.md for the held-out check). */
+export const COVERAGE_SYSTEM = COVERAGE_SYSTEM_V2;
+export const coverageSystemFor = (v) => (v === "v1" ? COVERAGE_SYSTEM_V1 : COVERAGE_SYSTEM_V2);
 
 /** Full README with line numbers (spans must point at real lines), plus the draft. ~60K chars max. */
 export function coverageContext(repo, readme, draftSteps) {
@@ -55,14 +96,15 @@ export async function coveragePass(env, repo, readme, draftSteps, f = fetch) {
   const base = env.PRUNE_BASE_URL || "https://api.withprune.com/v1";
   const model = env.PRUNE_MODEL || "auto";
   const t0 = Date.now();
-  const meta = { status: null, latency_ms: null, ...pruneMeta(null), error: null };
+  const prompt_version = env.COVERAGE_PROMPT === "v1" ? "v1" : "v2";
+  const meta = { prompt_version, status: null, latency_ms: null, ...pruneMeta(null), error: null };
   if (!draftSteps?.length) return { verdict: "abstain", reasons: ["empty draft"], report: null, meta: { ...meta, error: "skipped: empty draft" } };
   try {
     const r = await f(`${base}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${env.PRUNE_API_KEY}` },
       body: JSON.stringify({ model, temperature: 0, max_tokens: 1500,
-        messages: [{ role: "system", content: COVERAGE_SYSTEM }, { role: "user", content: coverageContext(repo, readme, draftSteps) }] }),
+        messages: [{ role: "system", content: coverageSystemFor(prompt_version) }, { role: "user", content: coverageContext(repo, readme, draftSteps) }] }),
       signal: AbortSignal.timeout(Number(env.COVERAGE_TIMEOUT_MS) || 45000),
     });
     meta.status = r.status;

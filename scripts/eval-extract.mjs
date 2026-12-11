@@ -1,9 +1,13 @@
 // README-extraction benchmark harness (eval/README.md). Arms: rules, Prune one-pass, Prune draft +
 // coverage pass; each Prune arm runs twice on identical input (cache miss vs hit).
 // Usage: PRUNE_API_KEY=... node scripts/eval-extract.mjs [--check] [--only c01,c02] [--runs 2]
+//          [--labels labels-holdout.json] [--out runs-holdout.jsonl] [--coverage v1,v2]
+//          [--reuse-drafts <tag> --from runs.jsonl]   (coverage calls only, on the draft commands recorded under <tag>;
+//          no new draft calls; steps are sent as kind "command" because records keep commands only)
+// Arm names: coverage v1 = "prune_coverage", v2 = "prune_coverage_v2".
 // Writes one JSON line per call to eval/runs.jsonl. Never prints or stores the key or receipt values.
-import { appendFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, writeFileSync, readFileSync } from "node:fs";
+import { join, basename } from "node:path";
 import { buildChain, runChain, ruleBased, truncateReadme, onlyFromReadme, guessPort } from "../runner/extract.mjs";
 import { validateSteps } from "../runner/lib.mjs";
 import { coveragePass, pruneMeta } from "../runner/coverage.mjs";
@@ -13,7 +17,10 @@ const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? proces
 const MODEL = process.env.PRUNE_MODEL || "gemini-3.5-flash-lite";
 const RUNS = Number(arg("--runs", "2"));
 const GAP_MS = 4000; // at most one Prune call every 4 s
-const OUT = join(EVAL, "runs.jsonl");
+const OUT = join(EVAL, arg("--out", "runs.jsonl"));
+const VERSIONS = arg("--coverage", "v1").split(",");
+const REUSE = arg("--reuse-drafts", "");
+const armOf = (v) => (v === "v1" ? "prune_coverage" : `prune_coverage_${v}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 class BillingStop extends Error {}
@@ -61,6 +68,23 @@ function accept(steps, readme) {
 
 const write = (o) => appendFileSync(OUT, JSON.stringify(o) + "\n");
 
+/** One coverage call per prompt version on the same draft; one record each. */
+async function coverageArms(env, c, readme, base, run, steps, draftMs, rerunAt) {
+  const out = [];
+  for (const v of VERSIONS) {
+    const k = recorder();
+    const cov = await with429(() => coveragePass({ ...env, COVERAGE_PROMPT: v }, c.repo, readme, steps, k.f), (o) => o.meta.status === 429);
+    stopCheck();
+    write({ ...base, arm: armOf(v), run, http_status: cov.meta.status, ...cov.meta, latency_ms: k.rec.ms, draft_latency_ms: draftMs,
+            ...(rerunAt ? { coverage_rerun_at: rerunAt } : {}),
+            plan: cov.verdict === "plan" ? steps.map((s) => s.command) : [], draft_plan: steps.map((s) => s.command),
+            verdict: cov.verdict, reasons: cov.reasons, report: cov.report });
+    if (rerunAt) console.log(`  run${run} coverage ${v}: ${cov.verdict} (hit=${cov.meta.cache_hit}) ${cov.reasons[0] ?? ""}`);
+    out.push(cov);
+  }
+  return out;
+}
+
 async function main() {
   const labels = loadLabels(arg("--labels", "labels.json"));
   const problems = await checkLabels(labels);
@@ -70,7 +94,9 @@ async function main() {
   const only = arg("--only", "") ? new Set(arg("--only").split(",")) : null;
   const tag = new Date().toISOString();
   const env = { PRUNE_API_KEY: process.env.PRUNE_API_KEY, PRUNE_MODEL: MODEL, PRUNE_BASE_URL: "https://api.withprune.com/v1" };
-  writeFileSync(join(EVAL, "last-run.txt"), `${tag}\n`);
+  const prior = REUSE ? readFileSync(join(EVAL, arg("--from", "runs.jsonl")), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.tag === REUSE && r.arm === "prune_coverage") : [];
+  if (REUSE && !prior.length) { console.error(`no prune_coverage records under tag ${REUSE} in ${arg("--from", "runs.jsonl")}`); process.exit(2); }
+  writeFileSync(join(EVAL, `last-${basename(OUT).replace(/^runs/, "run").replace(/\.jsonl$/, "")}.txt`), `${tag}\n`); // runs.jsonl -> last-run.txt
 
   for (const c of labels.cases) {
     if (only && !only.has(c.id)) continue;
@@ -79,6 +105,15 @@ async function main() {
     const name = c.repo.split("/")[1];
     console.log(`${c.id} ${c.repo}`);
 
+    if (REUSE) {
+      for (let run = 1; run <= RUNS; run++) {
+        const p = prior.find((r) => r.case_id === c.id && r.run === run);
+        if (!p) continue;
+        const steps = p.draft_plan.map((command) => ({ command, kind: "command" }));
+        await coverageArms(env, c, readme, base, run, steps, p.draft_latency_ms, new Date().toISOString());
+      }
+      continue;
+    }
     const t0 = Date.now();
     const rules = accept(ruleBased(readme, name), readme);
     write({ ...base, arm: "rules", run: 1, latency_ms: Date.now() - t0, plan: rules.steps.map((s) => s.command),
@@ -98,15 +133,9 @@ async function main() {
               verdict: draft.steps.length ? "plan" : "abstain", rejected: draft.rejected,
               attempts: won.attempts, error: won.name ? null : (won.attempts.at(-1)?.outcome ?? "no answer") });
 
-      // (c) coverage pass on that draft; the fixed rule in coverage.mjs decides plan vs abstain.
-      const k = recorder();
-      const cov = await with429(() => coveragePass(env, c.repo, readme, draft.steps, k.f), (o) => o.meta.status === 429);
-      stopCheck();
-      write({ ...base, arm: "prune_coverage", run, http_status: cov.meta.status,
-              ...cov.meta, latency_ms: k.rec.ms, draft_latency_ms: d.rec.ms,
-              plan: cov.verdict === "plan" ? draft.steps.map((s) => s.command) : [], draft_plan: draft.steps.map((s) => s.command),
-              verdict: cov.verdict, reasons: cov.reasons, report: cov.report });
-      console.log(`  run${run}: draft ${draft.steps.length} steps (${d.rec.status}, hit=${pruneMeta(d.rec.body, d.rec.headers).cache_hit}) | coverage ${cov.verdict} (hit=${cov.meta.cache_hit})`);
+      // (c) coverage pass(es) on that draft; the fixed rule in coverage.mjs decides plan vs abstain.
+      const covs = await coverageArms(env, c, readme, base, run, draft.steps, d.rec.ms, null);
+      console.log(`  run${run}: draft ${draft.steps.length} steps (${d.rec.status}, hit=${pruneMeta(d.rec.body, d.rec.headers).cache_hit}) | ${covs.map((x) => `coverage ${x.meta.prompt_version} ${x.verdict} (hit=${x.meta.cache_hit})`).join(" | ")}`);
     }
   }
 }
