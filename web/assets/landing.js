@@ -60,7 +60,8 @@ function reasonText(r) {
 function commitsText(c) {
   if (!c || c.state === "no_commits") return null;
   if (c.state === "all_in_window") return `all ${c.total} commits in window`;
-  return `${c.inside} of ${c.total} commits in window`;
+  // Gallery repos are third-party demos, so an out-of-window count is never a disqualification.
+  return `${c.inside} of ${c.total} commits in window · third-party demo repo, not a HackOdisha submission`;
 }
 
 function renderGallery() {
