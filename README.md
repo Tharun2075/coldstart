@@ -1,69 +1,141 @@
 # ColdStart
 
-**A summary says it works. ColdStart shows it running.**
+**ColdStart runs a repo's README on a clean machine and shows every step pass or fail.**
 
-Paste a public GitHub repo URL. ColdStart reads the README quickstart, runs each step on a
-fresh GitHub Actions runner, and publishes a public evidence card: every command, its exit
-code, a log tail, a local screenshot of any server it starts, and one verdict —
-*started cold: yes / no / incomplete*.
+An AI summary of a repository says "looks easy to run". ColdStart does not guess: it reads the
+README quickstart, runs each command on a fresh GitHub Actions runner, and publishes a public
+evidence card with every command, its exit code, a log tail, a screenshot of any local server it
+starts, the first failing step, and one verdict: *started cold: yes / no / incomplete*.
 
-> HackOdisha 6.0 prototype, built 2026-12-12/13 by Dr. Tharun Reddy Kandukuri (solo).
+> HackOdisha 6.0 prototype, solo, Dr. Tharun Reddy Kandukuri.
 
-## Try it
+**Live:** https://coldstart.picchess.workers.dev
 
-Live: https://coldstart.picchess.workers.dev
+## Try it (no sign-up)
 
-- Known-good Vite fixture, started cold **yes**: https://coldstart.picchess.workers.dev/c/39jgutd2awol
-- Broken fixture (README forgets `npm install`), started cold **no**: https://coldstart.picchess.workers.dev/c/jnspkpvsayax
+| What | Link |
+|---|---|
+| Pass card: Vite fixture, started cold **yes** | https://coldstart.picchess.workers.dev/c/39jgutd2awol |
+| Fail card: README skips `npm install`, so `vite: not found`, started cold **no** | https://coldstart.picchess.workers.dev/c/jnspkpvsayax |
+| Judge batch: several repos checked at once | https://coldstart.picchess.workers.dev/b/b7ddy3hwgncu4 |
+| Check up to 10 repos yourself | https://coldstart.picchess.workers.dev/batch |
 
-## How it works
+Paste your own public GitHub repo on the home page; the card fills in live, usually in 2 to 4 minutes.
 
-1. `POST /api/jobs` (Cloudflare Worker) checks the repo is public and dispatches `.github/workflows/coldstart-run.yml`.
-2. **extract** pins the default branch to one commit SHA, reads the README and turns the quickstart into at most 6 steps
-   (provider chain: PRUNE, Featherless, Claude, then a rule-based extractor; the card names the one that answered).
-3. **execute** runs the steps on the clean runner and streams step status to the Worker.
-4. **publish** sends one signed final result; the Worker stores the card and serves it at `/c/{job_id}`.
+## Who it's for
+
+- **Hackathon judges checking many submissions in one night.** Paste up to 10 repo URLs on
+  `/batch` and get one table: started cold or not, the first failing command, whether every commit
+  falls inside the hackathon window, and whether a LICENSE and a README quickstart exist. These are
+  the checks hackathon rules auto-fail on, and today a judge does them by hand per repo.
+- **Open-source maintainers whose README quietly broke.** A README that forgets a step still reads
+  fine. Our fail fixture skips `npm install`; ColdStart runs it as written and the card shows
+  `vite: not found` on the exact step, with the log line.
+- **Students opening their first open-source repo.** Before cloning, they can see whether the
+  documented quickstart actually works on a clean machine, and where it stops if it does not.
+
+## How judges use it
+
+1. Open `/batch`, paste the submission repo URLs (one per line), keep the HackOdisha 6.0 window or set your own.
+2. The table fills in as runs finish (at most 4 run at once; the rest show "waiting, N ahead" honestly).
+3. Open any row's card for the full evidence: commands, exit codes, logs, screenshot, the GitHub Actions run.
+4. Share the batch URL `/b/{batch_id}` with the other judges.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  B[Browser<br/>landing, /batch, /c/id] -->|POST /api/jobs, /api/batches<br/>GET status every 2 s| W[Cloudflare Worker<br/>validate, rate limit, queue]
+  W <-->|SQL, compare-and-set| DO[(Durable Object Store<br/>SQLite: runs, cards, events, rate)]
+  W -->|snapshot run:id| KV[(Workers KV<br/>card snapshots)]
+  W -->|workflow_dispatch<br/>max 4 active| GA
+
+  subgraph GA[GitHub Actions: coldstart-run.yml]
+    direction TB
+    X[extract - trusted<br/>pin SHA, read README,<br/>LLM chain Prune, Featherless, Claude,<br/>rule-based fallback; never runs code]
+    E[execute - untrusted, no secrets<br/>clone SHA, run steps as user coldstart,<br/>loopback screenshot]
+    P[publish - trusted<br/>recompute verdict from execute output]
+    X --> E --> P
+  end
+
+  X -.->|OIDC aud coldstart<br/>event running: SHA + step plan, once| W
+  E -.->|OIDC aud coldstart-exec<br/>step events only| W
+  P -.->|HMAC-SHA256 final callback<br/>bound to recorded run_id and SHA| W
+```
+
+- **Worker** (`src/index.ts`): checks the repo is public and under 200 MB, reserves the caller's hourly
+  quota before any GitHub lookup, dispatches the workflow, verifies every callback, serves the cards.
+- **Store** (`src/store.ts`, a SQLite-backed Durable Object): one serialised writer, so card updates use
+  compare-and-set on `owner/repo@sha`; a stale writer is rejected and the card is flagged `needs_review`.
+- **KV** holds at most 3 snapshots per run so finished cards load fast even if Actions is down.
+- **Callbacks**: the extract job may post `running` once (audience `coldstart`), the execute job may post
+  only step status (audience `coldstart-exec`), and only the publish job holds the HMAC secret for the
+  final result, which must match the run id and source SHA recorded for that job.
+
+## Sponsor technology (honest status)
+
+- **Prune** (LLM gateway): first in the extraction chain when the `PRUNE_API_KEY` secret is set (it is,
+  model `gemini-3.5-flash-lite`). The card names the provider that actually answered, e.g. "Steps extracted
+  by Prune (gemini-3.5-flash-lite) via Prune gateway, receipt signature: ...". A Prune error (HTTP error,
+  429, unreadable reply) falls straight through to the next provider without retry, and each attempt is
+  recorded on the card.
+- **Featherless AI**: second in the chain; skipped while no `FEATHERLESS_API_KEY` is set (not set today).
+- **Claude** (`claude-haiku-4-5`): third; then a rule-based extractor that reads fenced shell blocks.
+- **Fueler**: proof-of-work export per card (see below). ColdStart never posts to Fueler for you.
+
+## Build log
+
+Every commit is public: https://github.com/Tharun2075/coldstart/commits/main. Every commit is inside the
+HackOdisha 6.0 window (2026-12-11T18:30Z to 2026-12-13T06:30Z). No history rewrite.
+
+## Security model and limits
+
+ColdStart executes arbitrary public code, so a run is split into three jobs:
+
+- **extract** (trusted): reads the README at an exact commit SHA and asks an LLM for at most 6 steps.
+  A step is kept only if its command is written verbatim in the README, so no hidden "repair" commands.
+  It also computes the hackathon checks (commits in window, LICENSE, quickstart) from a blobless clone
+  without running any code. It never runs the target repository.
+- **execute** (untrusted, no secrets): clones that exact SHA and runs each step as a separate,
+  unprivileged `coldstart` OS user with a cleared environment (no tokens, no OIDC request variables).
+  The loopback screenshot runs as the same user with Chrome's sandbox on.
+- **publish** (trusted): reads the execute result as data, recomputes the verdict, signs the final callback.
+
+Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per step, 10 min per run,
+16 KB log tail per step; at most 4 runs at once; 12 runs per hour per visitor (a batch counts one per
+repo); batches of at most 10. Isolation is a throwaway VM, not a perfect boundary: outbound network
+stays open because installs need it. Please do not submit sensitive or malicious repositories.
+
+## Data statement
+
+ColdStart stores only public repository URLs, commit SHAs, the extracted steps and run logs of public
+code, and screenshots of pages the run served on loopback. It stores no accounts and no personal data;
+the per-hour limit uses a salted SHA-256 hash of the IP address, never the address itself. Nothing here
+processes personal data in the sense of India's Digital Personal Data Protection Act 2023.
+
+Not applicable: ColdStart gives no clinical, financial or legal advice, so those sector rules do not apply.
 
 ## Run your own
 
 ```bash
-npm install
+npm ci
 npx wrangler kv namespace create RUNS      # put the id in wrangler.jsonc
 npx wrangler secret put GITHUB_TOKEN       # token with actions:write on your runner repo
 npx wrangler secret put CALLBACK_HMAC_SECRET
 npx wrangler secret put IP_SALT
+npx wrangler secret put ADMIN_TOKEN        # optional: lets the gallery seeder skip the per-visitor limit
 npm run deploy
 ```
 
 In the runner repo set the Actions secrets `CALLBACK_HMAC_SECRET` (same value) and at least one of
-`ANTHROPIC_API_KEY`, `PRUNE_API_KEY`, `FEATHERLESS_API_KEY`, plus the variable `COLDSTART_API` (your Worker URL).
-Tests: `npm test` (callback validation) and `npm run typecheck`.
+`PRUNE_API_KEY`, `FEATHERLESS_API_KEY`, `ANTHROPIC_API_KEY`, plus the variable `COLDSTART_API` (your
+Worker URL) and optionally `PRUNE_MODEL`, `FEATHERLESS_MODEL`, `CLAUDE_MODEL`. Set `RUNNER_REPO` and
+`RUNNER_REPO_ID` in `wrangler.jsonc` to your fork.
 
-## Status
-
-Work in progress during the HackOdisha 6.0 build window. Known gaps: the dispatch token is a broad token
-(to be replaced by a fine-grained token limited to this repo), no captcha yet, one fixed concurrency cap.
-
-## Security model (prototype)
-
-ColdStart executes arbitrary public code, so the run is split into three GitHub Actions jobs:
-
-- **extract** (trusted): reads the README at an exact commit SHA and asks an LLM for at most 6 steps.
-  A step is kept only if its command is written verbatim in the README, so no hidden "repair" commands.
-  This job never clones or runs the target repository.
-- **execute** (untrusted, no secrets): clones that exact SHA and runs each step as a separate,
-  unprivileged `coldstart` OS user with a cleared environment (no tokens, no OIDC request variables),
-  120 s per step, 10 min per job, 16 KB log tail. The loopback screenshot is taken by a separate
-  process that also runs as `coldstart` with a cleared environment and Chrome's sandbox on.
-- **publish** (trusted): reads the execute result as data, recomputes the verdict and sends one
-  HMAC-signed final callback.
-
-Callbacks: live progress uses GitHub OIDC tokens with two audiences: `coldstart` (extract job: may
-record the SHA and step plan, once) and `coldstart-exec` (execute job: step status/exit/log only).
-The final result needs the HMAC secret that only the publish job holds, and must match the run id
-and SHA recorded for the job. This is isolation on a throwaway VM, not a perfect security boundary:
-outbound network stays open because installs need it. Please do not submit sensitive or malicious repositories.
+Tests: `npm test` (URL validation, compare-and-set, callback auth, window badge maths, batch quota,
+provider chain order) and `npm run typecheck`. CI runs both on every push (`.github/workflows/test.yml`,
+no secrets, never dispatches runs).
 
 ## Licence
 
-MIT — see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
