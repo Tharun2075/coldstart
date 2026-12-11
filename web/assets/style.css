@@ -99,3 +99,31 @@ button.ghost { font: 14px var(--body); background: none; color: var(--ink); bord
 footer.foot { color: var(--muted); font-size: 13px; padding: 24px 0 48px; }
 @media (prefers-reduced-motion: reduce) { .pulse, .cmd .caret, .skeleton { animation: none; } }
 @media (max-width: 560px) { .card > section { padding: 16px; } .meta { grid-template-columns: 1fr; } .meta dt { margin-top: 6px; } }
+
+/* Batch */
+.wrap.wide { max-width: 1120px; }
+.page-h { font-size: clamp(26px, 4vw, 36px); margin: 16px 0 8px; }
+.lede-s { color: var(--muted); max-width: 70ch; margin: 0 0 20px; }
+.batch-form { display: grid; gap: 14px; max-width: 760px; }
+.batch-form > label { font-weight: 600; font-size: 15px; }
+.batch-form textarea, .window input { font: 14px var(--mono); padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); width: 100%; }
+.window { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px 14px; display: flex; flex-wrap: wrap; gap: 12px; }
+.window legend { color: var(--muted); font-size: 14px; padding: 0 6px; }
+.window label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); flex: 1 1 220px; }
+.theme-dark button.primary { background: var(--accent); color: var(--bg); }
+.row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+table.batch { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.batch th { text-align: left; font: 600 13px var(--display); color: var(--muted); padding: 12px 14px; border-bottom: 1px solid var(--line); }
+table.batch td { padding: 12px 14px; border-top: 1px solid var(--line); vertical-align: top; }
+table.batch code { font: 13px var(--mono); }
+.err-line { font: 12px var(--mono); color: var(--highlight); margin-top: 4px; word-break: break-word; }
+.ok-t { color: var(--success); } .bad-t { color: var(--highlight); }
+.rejected { margin-top: 20px; } .rejected li { margin: 4px 0; color: var(--muted); }
+.actions { margin-top: 20px; }
+@media (max-width: 720px) {
+  table.batch thead { display: none; }
+  table.batch tr { display: block; border-top: 1px solid var(--line); padding: 8px 0; }
+  table.batch td { display: grid; grid-template-columns: 9.5em 1fr; gap: 8px; border: 0; padding: 6px 14px; }
+  table.batch td::before { content: attr(data-h); color: var(--muted); font-size: 13px; }
+}

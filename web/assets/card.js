@@ -18,6 +18,7 @@ function el(tag, attrs = {}, ...kids) {
 }
 
 const STATUS_TEXT = {
+  waiting: "Waiting for a free runner. ColdStart runs 4 repositories at a time.",
   queued: "Queued: waiting for a clean GitHub Actions machine…",
   running: "Running the README on the clean machine…",
 };
@@ -32,7 +33,7 @@ function verdict(p) {
   const cls = v || "pending";
   const h = el("h1", {}, "Started cold: ", el("span", { class: "word", text: word }));
   const sec = el("section", {}, el("div", { class: `verdict ${cls}` }, h));
-  if (!TERMINAL.includes(p.status)) sec.append(el("p", { class: "status-line" }, el("span", { class: "pulse", "aria-hidden": "true" }), STATUS_TEXT[p.status] || p.status));
+  if (!TERMINAL.includes(p.status)) sec.append(el("p", { class: "status-line" }, el("span", { class: "pulse", "aria-hidden": "true" }), p.status === "waiting" && p.ahead ? `Waiting for a free runner: ${p.ahead} job${p.ahead === 1 ? "" : "s"} ahead. ColdStart runs 4 at a time.` : STATUS_TEXT[p.status] || p.status));
   else if (p.status === "no_quickstart") sec.append(el("p", { class: "status-line", text: "No runnable quickstart commands were found in the README, so nothing was run." }));
   if (p.error && p.status !== "passed") sec.append(el("p", { class: "state-msg", text: p.error }));
   if (p.needs_review) sec.append(el("p", { class: "state-msg error", text: "Another run of this commit finished at the same time; this card is flagged for a human check." }));

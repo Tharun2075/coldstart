@@ -14,6 +14,7 @@ export interface Env {
   GITHUB_TOKEN?: string;
   CALLBACK_HMAC_SECRET?: string;
   IP_SALT?: string;
+  ADMIN_TOKEN?: string;
   RUNNER_REPO: string;
   RUNNER_REPO_ID: string;
   WORKFLOW_FILE: string;
@@ -75,53 +76,131 @@ async function kvPut(env: Env, p: Payload) {
   return false;
 }
 
+// ---------- job creation (single and batch share one path) ----------
+type RepoCheck = { ok: true; owner: string; name: string; url: string } | { ok: false; url: string; error: string; status: number };
+
+/** Public-repo check against the GitHub API (exists, public, not too big). */
+async function checkRepo(env: Env, raw: unknown): Promise<RepoCheck> {
+  const shown = String(raw ?? "").trim().slice(0, 200);
+  const m = parseRepoUrl(raw);
+  if (!m) return { ok: false, url: shown, status: 400, error: "Not a public GitHub repository URL like https://github.com/owner/repo (no branches, paths or credentials)." };
+  const info = await gh(env, `/repos/${m[0]}/${m[1]}`);
+  if (info.status === 404) return { ok: false, url: shown, status: 422, error: "Repository not found or private. ColdStart runs public repositories only." };
+  if (info.status === 403 || info.status === 429) return { ok: false, url: shown, status: 503, error: "GitHub is rate-limiting us right now. Try again in a minute." };
+  if (!info.ok) return { ok: false, url: shown, status: 502, error: `GitHub answered ${info.status} for that repository.` };
+  const repo: any = await info.json();
+  if (repo.private) return { ok: false, url: shown, status: 422, error: "Private repositories are not supported." };
+  if (repo.size > Number(env.MAX_REPO_KB)) return { ok: false, url: shown, status: 422, error: `Repository is over ${Math.round(Number(env.MAX_REPO_KB) / 1024)} MB; ColdStart skips it.` };
+  const [owner, name] = String(repo.full_name).split("/");
+  return { ok: true, owner, name, url: `https://github.com/${owner}/${name}` };
+}
+
+async function isAdmin(env: Env, req: Request) {
+  const t = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  if (!env.ADMIN_TOKEN || !t) return false;
+  const [a, b] = await Promise.all([sha256hex(`adm|${t}`), sha256hex(`adm|${env.ADMIN_TOKEN}`)]);
+  return a === b; // compare digests, not the secret itself
+}
+
+async function ipHash(env: Env, req: Request) {
+  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
+  return (await sha256hex(`${env.IP_SALT ?? "coldstart"}|${ip}`)).slice(0, 32); // raw IP is never stored
+}
+
+const RATE_MSG = (left: number) => `You have started many runs this hour${left ? ` (${left} left)` : ""}. Please wait and try again.`;
+
+/** Dispatch waiting jobs while fewer than MAX_ACTIVE_JOBS hold a runner. Safe to call often. */
+async function pump(env: Env) {
+  const claimed = await store(env).claimWaiting(Number(env.MAX_ACTIVE_JOBS));
+  await Promise.all(claimed.map(async (p) => {
+    await kvPut(env, p);
+    const d = await dispatch(env, p.job_id, p.repo.url, `${p.window.start}..${p.window.end}`);
+    if (!d.ok) { const f = await store(env).failJob(p.job_id, d.error); if (f) await kvPut(env, f); }
+    else if (d.run_id) await store(env).setRun(p.job_id, d.run_id, d.run_url!);
+  }));
+  return claimed.length;
+}
+
 // ---------- POST /api/jobs ----------
-async function createJob(req: Request, env: Env, origin: string) {
+async function createJob(req: Request, env: Env, origin: string, ctx: ExecutionContext) {
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Send JSON: {\"repo_url\": \"https://github.com/owner/repo\"}" }, 400); }
-  const m = parseRepoUrl(body?.repo_url);
   const window = parseWindow(body?.window_start ?? undefined, body?.window_end ?? undefined);
   if (!window) return json({ error: "Window must be two UTC times like 2026-12-11T18:30Z, start before end, at most 31 days apart." }, 400);
-  if (!m) return json({ error: "Use a public GitHub repository URL like https://github.com/owner/repo (no branches, paths or credentials)." }, 400);
   if (!env.GITHUB_TOKEN) return json({ error: "Server is not configured (GitHub token missing)." }, 503);
-
-  const info = await gh(env, `/repos/${m[0]}/${m[1]}`);
-  if (info.status === 404) return json({ error: "That repository was not found or is private. ColdStart runs public repositories only." }, 422);
-  if (info.status === 403 || info.status === 429) return json({ error: "GitHub is rate-limiting us right now. Try again in a minute." }, 503, { "retry-after": info.headers.get("retry-after") ?? "60" });
-  if (!info.ok) return json({ error: `GitHub answered ${info.status} for that repository.` }, 502);
-  const repo: any = await info.json();
-  if (repo.private) return json({ error: "Private repositories are not supported." }, 422);
-  if (repo.size > Number(env.MAX_REPO_KB)) return json({ error: `Repository is over ${Math.round(Number(env.MAX_REPO_KB) / 1024)} MB; ColdStart skips it.` }, 422);
-  const [owner, name] = String(repo.full_name).split("/");
-  const repo_url = `https://github.com/${owner}/${name}`;
-
-  const ip = req.headers.get("cf-connecting-ip") ?? "unknown";
-  const ip_hash = (await sha256hex(`${env.IP_SALT ?? "coldstart"}|${ip}`)).slice(0, 32); // raw IP is never stored
+  const c = await checkRepo(env, body?.repo_url);
+  if (!c.ok) return json({ error: c.error }, c.status);
   const job_id = newJobId();
-  const res = await store(env).createJob({
-    job_id, repo_url, owner, name, ip_hash, card_url: `${origin}/c/${job_id}`,
-    max_active: Number(env.MAX_ACTIVE_JOBS), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR), window,
+  const res = await store(env).createJobs({
+    repos: [{ owner: c.owner, name: c.name, url: c.url, job_id, card_url: `${origin}/c/${job_id}` }],
+    ip_hash: await ipHash(env, req), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR), admin: await isAdmin(env, req),
+    window, batch_id: null,
   });
-  if (!res.ok) {
-    if (res.error === "rate_limited") return json({ error: "You have started several runs this hour. Please wait and try again." }, 429, { "retry-after": "600" });
-    return json({ error: "ColdStart is running its maximum of 4 jobs right now. Try again in a few minutes." }, 503, { "retry-after": "120" });
-  }
-  const out = { job_id: res.job_id, status_url: `${origin}/api/jobs/${res.job_id}`, card_url: `${origin}/c/${res.job_id}` };
-  if (res.duplicate) return json({ ...out, duplicate: true }, 202);
+  if (!res.ok) return json({ error: RATE_MSG(res.left) }, 429, { "retry-after": "600" });
+  const id = res.job_ids[0];
+  for (const p of res.payloads) await kvPut(env, p);
+  await pump(env);
+  const out = { job_id: id, status_url: `${origin}/api/jobs/${id}`, card_url: `${origin}/c/${id}` };
+  return json(res.duplicate[0] ? { ...out, duplicate: true } : out, 202);
+}
 
-  if (!(await kvPut(env, res.payload!))) {
-    await store(env).failJob(job_id, "Could not write the queued snapshot; nothing was dispatched.");
-    return json({ error: "Storage is busy; nothing was started. Try again shortly." }, 503);
-  }
+// ---------- batches ----------
+const MAX_BATCH = 10;
 
-  const d = await dispatch(env, job_id, repo_url, `${window.start}..${window.end}`);
-  if (!d.ok) {
-    const p = await store(env).failJob(job_id, d.error);
-    if (p) await kvPut(env, p);
-    return json({ ...out, error: d.error }, d.status);
-  }
-  if (d.run_id) await store(env).setRun(job_id, d.run_id, d.run_url!);
-  return json(out, 202);
+async function createBatch(req: Request, env: Env, origin: string) {
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "Send JSON: {\"repos\": [\"https://github.com/owner/repo\", ...]}" }, 400); }
+  const window = parseWindow(body?.window_start || undefined, body?.window_end || undefined);
+  if (!window) return json({ error: "Window must be two UTC times like 2026-12-11T18:30Z, start before end, at most 31 days apart." }, 400);
+  const list: string[] = (Array.isArray(body?.repos) ? body.repos : String(body?.repos ?? "").split(/\r?\n/))
+    .map((x: unknown) => String(x ?? "").trim()).filter(Boolean);
+  const uniq = [...new Set(list.map((u) => u.replace(/\/$/, "").replace(/\.git$/, "")))];
+  if (!uniq.length) return json({ error: "Paste at least one public GitHub repository URL, one per line." }, 400);
+  if (uniq.length > MAX_BATCH) return json({ error: `At most ${MAX_BATCH} repositories per batch (you pasted ${uniq.length}).` }, 400);
+  if (!env.GITHUB_TOKEN) return json({ error: "Server is not configured (GitHub token missing)." }, 503);
+  const checks = await Promise.all(uniq.map((u) => checkRepo(env, u)));
+  const good = checks.filter((c): c is Extract<RepoCheck, { ok: true }> => c.ok);
+  const seen = new Set<string>();
+  const repos = good.filter((c) => !seen.has(c.url.toLowerCase()) && seen.add(c.url.toLowerCase())).map((c) => {
+    const job_id = newJobId();
+    return { owner: c.owner, name: c.name, url: c.url, job_id, card_url: `${origin}/c/${job_id}` };
+  });
+  const rejected = checks.filter((c) => !c.ok).map((c) => ({ url: c.url, error: (c as any).error }));
+  if (!repos.length) return json({ error: "None of the pasted repositories can be run.", rejected }, 422);
+  const batch_id = "b" + newJobId();
+  const res = await store(env).createJobs({ repos, ip_hash: await ipHash(env, req), max_per_hour: Number(env.MAX_JOBS_PER_IP_HOUR),
+    admin: await isAdmin(env, req), window, batch_id, rejected });
+  if (!res.ok) return json({ error: RATE_MSG(res.left) + " A batch counts as one run per repository." }, 429, { "retry-after": "600" });
+  for (const p of res.payloads) await kvPut(env, p);
+  await pump(env);
+  return json({ batch_id, batch_url: `${origin}/b/${batch_id}`, status_url: `${origin}/api/batches/${batch_id}`,
+    jobs: res.job_ids.length, rejected }, 202);
+}
+
+/** Compact row for tables and the gallery (no logs, no screenshots). */
+function summary(p: Payload, ahead = 0) {
+  const ff = p.first_failure;
+  return {
+    job_id: p.job_id, repo: `${p.repo.owner}/${p.repo.name}`, repo_url: p.repo.url, sha: p.repo.sha,
+    status: p.status, started_cold: p.started_cold, ahead,
+    first_failure: ff ? { index: ff.index, command: ff.command, exit_code: ff.exit_code, status: ff.status,
+      line: String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null } : null,
+    steps: (p.steps ?? []).map((s: any) => ({ command: s.command, status: s.status ?? "pending" })),
+    commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
+    provider: (p.extraction as any)?.provider ?? null, model: (p.extraction as any)?.model ?? null,
+    has_screenshot: !!p.final_screenshot, card_url: p.card_url, updated_at: p.updated_at,
+  };
+}
+
+async function getBatch(env: Env, id: string, ctx: ExecutionContext) {
+  const b = await store(env).getBatch(id);
+  if (!b) return json({ error: "No such batch." }, 404);
+  const rows = b.jobs.filter(Boolean).map((j) => summary(j!.payload, j!.ahead));
+  if (rows.some((r) => r.status === "waiting")) ctx.waitUntil(pump(env));
+  const done = rows.filter((r) => TERMINAL.includes(r.status));
+  return json({ batch_id: b.batch_id, created_at: b.created_at, window: b.window, rejected: b.rejected, rows,
+    counts: { total: rows.length, finished: done.length, started_cold: done.filter((r) => r.started_cold === "yes").length,
+      failed_cold: done.filter((r) => r.started_cold === "no").length, waiting: rows.filter((r) => r.status === "waiting").length } });
 }
 
 async function dispatch(env: Env, job_id: string, repo_url: string, window: string):
@@ -156,10 +235,11 @@ async function resolveRun(env: Env, job_id: string) {
 }
 
 // ---------- GET /api/jobs/:id ----------
-async function getJob(env: Env, id: string) {
+async function getJob(env: Env, id: string, ctx: ExecutionContext) {
   const s = store(env);
   let j = await s.getJob(id);
   if (!j) return json({ error: "No such job." }, 404);
+  if (j.payload.status === "waiting") { ctx.waitUntil(pump(env)); return json({ ...j.payload, ahead: j.ahead }); }
   if (j.expired) await kvPut(env, j.payload);
   if (!j.run_id && !TERMINAL.includes(j.payload.status) && Date.now() - j.created_ms > 15000) {
     const run = await resolveRun(env, id);
@@ -259,7 +339,7 @@ async function verifyHmac(env: Env, req: Request, raw: string) {
 
 const FINAL_STATUSES = ["passed", "failed", "incomplete", "no_quickstart"];
 
-async function final(req: Request, env: Env, id: string) {
+async function final(req: Request, env: Env, id: string, ctx: ExecutionContext) {
   const len = Number(req.headers.get("content-length") ?? "0");
   if (len > MAX_FINAL_BYTES) return json({ error: "too large" }, 413);
   const raw = await req.text();
@@ -276,6 +356,7 @@ async function final(req: Request, env: Env, id: string) {
   if (f.final_screenshot && !JPEG_RE.test(f.final_screenshot)) f.final_screenshot = null;
   const res: any = await store(env).finalize(id, f);
   if (res.code === 200 && res.payload) await kvPut(env, res.payload);
+  ctx.waitUntil(pump(env)); // a runner slot is free now
   return json({ ok: res.code === 200, duplicate: !!res.duplicate, cas: res.cas, error: res.error }, res.code);
 }
 
@@ -292,18 +373,25 @@ async function health(env: Env) {
 }
 
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(pump(env)); // dispatch queued batch jobs even when nobody is polling
+  },
+  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
       if (p === "/api/health" && req.method === "GET") return health(env);
-      if (p === "/api/jobs" && req.method === "POST") return createJob(req, env, url.origin);
+      if (p === "/api/jobs" && req.method === "POST") return createJob(req, env, url.origin, ctx);
+      if (p === "/api/batches" && req.method === "POST") return createBatch(req, env, url.origin);
       let m = /^\/api\/jobs\/([a-z0-9-]{4,40})$/.exec(p);
-      if (m && req.method === "GET") return getJob(env, m[1]);
+      if (m && req.method === "GET") return getJob(env, m[1], ctx);
+      m = /^\/api\/batches\/(b[a-z0-9]{4,40})$/.exec(p);
+      if (m && req.method === "GET") return getBatch(env, m[1], ctx);
+      if (/^\/b\/b[a-z0-9]{4,40}\/?$/.test(p) || p === "/batch" || p === "/batch/") return env.ASSETS.fetch(new URL("/batch", url));
       m = /^\/api\/cards\/([a-z0-9-]{4,40})$/.exec(p);
       if (m && req.method === "GET") return getCard(env, m[1]);
       m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/(progress|final)$/.exec(p);
-      if (m && req.method === "POST") return m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1]);
+      if (m && req.method === "POST") return m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1], ctx);
       if (/^\/(c|run)\/[a-z0-9-]{4,40}\/?$/.test(p)) return env.ASSETS.fetch(new URL("/card", url));
       if (p.startsWith("/api/")) return json({ error: "Not found" }, 404);
       return env.ASSETS.fetch(req);

@@ -19,7 +19,9 @@
     "WORKFLOW_FILE": "coldstart-run.yml",
     "WORKFLOW_REF": "main",
     "MAX_ACTIVE_JOBS": "4",
-    "MAX_JOBS_PER_IP_HOUR": "6",
+    "MAX_JOBS_PER_IP_HOUR": "12",
     "MAX_REPO_KB": "204800"
-  }
+  },
+  // Dispatch queued batch jobs every minute even when nobody polls.
+  "triggers": { "crons": ["* * * * *"] }
 }

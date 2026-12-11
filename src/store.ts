@@ -7,6 +7,12 @@ import { cleanStepEvent, finalBindingError, sanitizeChecks, startedCold, TERMINA
 export { TERMINAL };
 
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
+const WAIT_TIMEOUT_MS = 3 * 60 * 60 * 1000;
+/** Jobs holding a runner. "waiting" jobs are queued here and dispatched by pump() when a slot frees. */
+const ACTIVE = `status IN ('queued','running')`;
+const OPEN = `status IN ('waiting','queued','running')`;
+
+export interface NewRepo { owner: string; name: string; url: string; job_id: string; card_url: string }
 
 export interface Payload {
   schema_version: 1;
@@ -56,6 +62,8 @@ export class Store extends DurableObject {
         job_id TEXT NOT NULL, run_id TEXT NOT NULL, run_attempt TEXT NOT NULL,
         seq INTEGER NOT NULL, kind TEXT NOT NULL, at TEXT NOT NULL,
         PRIMARY KEY(job_id, run_id, run_attempt, seq));
+      CREATE TABLE IF NOT EXISTS batches(batch_id TEXT PRIMARY KEY, created_ms INTEGER NOT NULL,
+        window_json TEXT NOT NULL, job_ids_json TEXT NOT NULL, rejected_json TEXT NOT NULL, ip_hash TEXT);
       CREATE TABLE IF NOT EXISTS rate(ip_hash TEXT NOT NULL, hour INTEGER NOT NULL,
         n INTEGER NOT NULL, PRIMARY KEY(ip_hash, hour));
     `);
@@ -78,52 +86,117 @@ export class Store extends DurableObject {
     return p;
   }
 
-  /** Create a job if rate limit, active cap and dedupe allow it. */
-  createJob(a: { job_id: string; repo_url: string; owner: string; name: string; ip_hash: string;
-                 card_url: string; max_active: number; max_per_hour: number;
-                 window: { start: string; end: string } }) {
+  private newPayload(r: NewRepo, window: { start: string; end: string }, batch_id: string | null, iso: string): Payload {
+    return {
+      schema_version: 1, job_id: r.job_id, status: "waiting", started_cold: null, state_version: 1,
+      repo: { url: r.url, owner: r.owner, name: r.name, sha: null, commit_date: null },
+      extraction: null, window, checks: null, batch_id, steps: [], first_failure: null, final_screenshot: null,
+      run_id: null, run_url: null, card_url: r.card_url, needs_review: false, error: null,
+      created_at: iso, updated_at: iso,
+    };
+  }
+
+  /** Create one or more jobs (a batch counts as its jobs against the per-IP hourly limit; admin skips
+   *  only that limit). New jobs start as "waiting"; pump() dispatches them, at most max_active at once.
+   *  A repo that already has an open job reuses it. */
+  createJobs(a: { repos: NewRepo[]; ip_hash: string; max_per_hour: number; admin: boolean;
+                  window: { start: string; end: string }; batch_id: string | null; rejected?: unknown[] }) {
     const now = Date.now();
-    const repo_key = `${a.owner}/${a.name}`.toLowerCase();
     return this.ctx.storage.transactionSync(() => {
       this.expireStale(now);
-      const dup = this.one(
-        `SELECT job_id FROM runs WHERE repo_key=? AND status NOT IN (${TERMINAL.map(() => "?").join(",")})`,
-        repo_key, ...TERMINAL);
-      if (dup) return { ok: true as const, job_id: dup.job_id as string, duplicate: true };
       const hour = Math.floor(now / 3600000);
-      const r = this.one(`SELECT n FROM rate WHERE ip_hash=? AND hour=?`, a.ip_hash, hour);
-      if (r && (r.n as number) >= a.max_per_hour) return { ok: false as const, error: "rate_limited" };
-      const active = this.one(
-        `SELECT COUNT(*) AS c FROM runs WHERE status NOT IN (${TERMINAL.map(() => "?").join(",")})`,
-        ...TERMINAL)!;
-      if ((active.c as number) >= a.max_active) return { ok: false as const, error: "capacity" };
-      this.sql.exec(`INSERT INTO rate(ip_hash,hour,n) VALUES(?,?,1)
-                     ON CONFLICT(ip_hash,hour) DO UPDATE SET n=n+1`, a.ip_hash, hour);
-      this.sql.exec(`DELETE FROM rate WHERE hour < ?`, hour - 24);
-      const iso = new Date(now).toISOString();
-      const p: Payload = {
-        schema_version: 1, job_id: a.job_id, status: "queued", started_cold: null, state_version: 1,
-        repo: { url: a.repo_url, owner: a.owner, name: a.name, sha: null, commit_date: null },
-        extraction: null, window: a.window, checks: null, batch_id: null, steps: [], first_failure: null, final_screenshot: null,
-        run_id: null, run_url: null, card_url: a.card_url, needs_review: false, error: null,
-        created_at: iso, updated_at: iso,
-      };
-      this.sql.exec(`INSERT INTO runs(job_id,repo_key,status,state_version,payload_json,ip_hash,created_ms,updated_at)
-                     VALUES(?,?,?,?,?,?,?,?)`, a.job_id, repo_key, "queued", 1, JSON.stringify(p), a.ip_hash, now, iso);
-      return { ok: true as const, job_id: a.job_id, duplicate: false, payload: p };
+      const fresh: NewRepo[] = [], ids: string[] = [], dup: boolean[] = [];
+      for (const r of a.repos) {
+        const d = this.one(`SELECT job_id FROM runs WHERE repo_key=? AND ${OPEN}`, `${r.owner}/${r.name}`.toLowerCase());
+        if (d) { ids.push(d.job_id as string); dup.push(true); } else { fresh.push(r); ids.push(r.job_id); dup.push(false); }
+      }
+      const used = (this.one(`SELECT n FROM rate WHERE ip_hash=? AND hour=?`, a.ip_hash, hour)?.n as number) ?? 0;
+      if (!a.admin && fresh.length && used + fresh.length > a.max_per_hour)
+        return { ok: false as const, error: "rate_limited", left: Math.max(0, a.max_per_hour - used) };
+      if (fresh.length) {
+        this.sql.exec(`INSERT INTO rate(ip_hash,hour,n) VALUES(?,?,?)
+                       ON CONFLICT(ip_hash,hour) DO UPDATE SET n=n+?`, a.ip_hash, hour, fresh.length, fresh.length);
+        this.sql.exec(`DELETE FROM rate WHERE hour < ?`, hour - 24);
+      }
+      const payloads: Payload[] = [];
+      fresh.forEach((r, i) => {
+        const iso = new Date(now + i).toISOString();
+        const p = this.newPayload(r, a.window, a.batch_id, iso);
+        this.sql.exec(`INSERT INTO runs(job_id,repo_key,status,state_version,payload_json,ip_hash,created_ms,updated_at)
+                       VALUES(?,?,?,?,?,?,?,?)`, r.job_id, `${r.owner}/${r.name}`.toLowerCase(), "waiting", 1,
+                       JSON.stringify(p), a.ip_hash, now + i, iso);
+        payloads.push(p);
+      });
+      if (a.batch_id)
+        this.sql.exec(`INSERT INTO batches VALUES(?,?,?,?,?,?)`, a.batch_id, now, JSON.stringify(a.window),
+          JSON.stringify(ids), JSON.stringify(a.rejected ?? []), a.ip_hash);
+      return { ok: true as const, job_ids: ids, duplicate: dup, payloads };
     });
+  }
+
+  /** Move the oldest waiting jobs to "queued" while fewer than max_active hold a runner. The caller
+   *  dispatches exactly the returned jobs; the claim is atomic, so no job is dispatched twice. */
+  claimWaiting(max_active: number) {
+    const now = Date.now();
+    return this.ctx.storage.transactionSync(() => {
+      this.expireStale(now);
+      const active = this.one(`SELECT COUNT(*) AS c FROM runs WHERE ${ACTIVE}`)!.c as number;
+      const free = max_active - active;
+      if (free <= 0) return [];
+      const rows = this.sql.exec(`SELECT * FROM runs WHERE status='waiting' ORDER BY created_ms LIMIT ?`, free).toArray() as Row[];
+      return rows.map((row) => {
+        const p = JSON.parse(row.payload_json) as Payload;
+        p.status = "queued";
+        const saved = this.save(row, p, { created_ms: now }); // the 12-min run timer starts at dispatch
+        return saved;
+      });
+    });
+  }
+
+  getBatch(batch_id: string) {
+    return this.ctx.storage.transactionSync(() => {
+      this.expireStale(Date.now());
+      const b = this.one(`SELECT * FROM batches WHERE batch_id=?`, batch_id);
+      if (!b) return null;
+      const ids = JSON.parse(b.job_ids_json) as string[];
+      const jobs = ids.map((id) => {
+        const row = this.one(`SELECT payload_json, created_ms, status FROM runs WHERE job_id=?`, id);
+        if (!row) return null;
+        const p = JSON.parse(row.payload_json) as Payload;
+        return { payload: p, ahead: row.status === "waiting" ? this.ahead(row.created_ms as number) : 0 };
+      });
+      return { batch_id, created_at: new Date(b.created_ms as number).toISOString(),
+               window: JSON.parse(b.window_json), rejected: JSON.parse(b.rejected_json), jobs };
+    });
+  }
+
+  private ahead(created_ms: number) {
+    return this.one(`SELECT COUNT(*) AS c FROM runs WHERE status='waiting' AND created_ms < ?`, created_ms)!.c as number;
+  }
+
+  /** Terminal payloads for a list of jobs (gallery builder). */
+  getPayloads(ids: string[]) {
+    return ids.map((id) => this.one(`SELECT payload_json FROM runs WHERE job_id=?`, id))
+      .filter(Boolean).map((r) => JSON.parse(r!.payload_json) as Payload);
+  }
+
+  batchJobIds(batch_id: string) {
+    const b = this.one(`SELECT job_ids_json FROM batches WHERE batch_id=?`, batch_id);
+    return b ? (JSON.parse(b.job_ids_json) as string[]) : null;
   }
 
   /** Nonterminal jobs older than the job timeout become incomplete (lazy reconciliation). */
   private expireStale(now: number): Payload[] {
     const out: Payload[] = [];
     const rows = this.sql.exec(
-      `SELECT * FROM runs WHERE created_ms < ? AND status NOT IN (${TERMINAL.map(() => "?").join(",")})`,
-      now - JOB_TIMEOUT_MS, ...TERMINAL).toArray() as Row[];
+      `SELECT * FROM runs WHERE (${ACTIVE} AND created_ms < ?) OR (status='waiting' AND created_ms < ?)`,
+      now - JOB_TIMEOUT_MS, now - WAIT_TIMEOUT_MS).toArray() as Row[];
     for (const row of rows) {
       const p = JSON.parse(row.payload_json) as Payload;
+      const never = row.status === "waiting";
       p.status = "incomplete";
-      p.error = p.error ?? "No final result arrived within 12 minutes; the run was marked incomplete.";
+      p.error = p.error ?? (never ? "No runner became free within 3 hours; this job never started."
+        : "No final result arrived within 12 minutes; the run was marked incomplete.");
       for (const s of p.steps) if (s.status === "running" || s.status === "pending") s.status = s.status === "running" ? "interrupted" : "not_run";
       out.push(this.save(row, p));
     }
@@ -154,10 +227,11 @@ export class Store extends DurableObject {
   getJob(job_id: string) {
     return this.ctx.storage.transactionSync(() => {
       const expired = this.expireStale(Date.now());
-      const row = this.one(`SELECT payload_json, github_run_id, created_ms FROM runs WHERE job_id=?`, job_id);
+      const row = this.one(`SELECT payload_json, github_run_id, created_ms, status FROM runs WHERE job_id=?`, job_id);
       if (!row) return null;
       return { payload: JSON.parse(row.payload_json) as Payload, run_id: row.github_run_id as string | null,
-               created_ms: row.created_ms as number, expired: expired.some((e) => e.job_id === job_id) };
+               created_ms: row.created_ms as number, expired: expired.some((e) => e.job_id === job_id),
+               ahead: row.status === "waiting" ? this.ahead(row.created_ms as number) : 0 };
     });
   }
 

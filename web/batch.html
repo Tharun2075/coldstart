@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>ColdStart batch check</title>
+<meta name="description" content="Check up to 10 hackathon repositories at once: does each README start cold, and were the commits made inside the window?">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="theme-dark">
+<div class="wrap wide">
+  <header class="top">
+    <a class="brand" href="/"><img src="/assets/logo-mark.svg" alt="" width="28" height="28">ColdStart</a>
+    <nav><a href="/">Run one repo</a></nav>
+  </header>
+  <main>
+    <section id="form-view" hidden>
+      <h1 class="page-h">Judging a hackathon? Check 10 repos at once.</h1>
+      <p class="lede-s">Paste up to 10 public GitHub repositories, one per line. Each README quickstart runs on its own clean machine (4 at a time, the rest wait in line). The table shows which ones start cold, the first failing step, whether the commits fall inside the hackathon window, and whether a LICENSE exists.</p>
+      <form id="batch-form" class="batch-form" novalidate>
+        <label for="repos">Repository URLs, one per line</label>
+        <textarea id="repos" rows="8" spellcheck="false" placeholder="https://github.com/owner/repo-one&#10;https://github.com/owner/repo-two"></textarea>
+        <fieldset class="window">
+          <legend>Hackathon window (UTC). Default: HackOdisha 6.0</legend>
+          <label>Start <input id="ws" type="datetime-local" value="2026-12-11T18:30"></label>
+          <label>End <input id="we" type="datetime-local" value="2026-12-13T06:30"></label>
+        </fieldset>
+        <div class="row"><button class="primary" id="go" type="submit">Check these repos</button><span id="count" class="empty">0 of 10</span></div>
+      </form>
+      <div class="form-msg" id="form-msg" role="status" aria-live="polite"></div>
+    </section>
+    <section id="table-view" hidden aria-live="polite"></section>
+  </main>
+  <footer class="foot">Each row links to a full evidence card. Commit times are committer dates on the default branch, read without running any code. <a href="https://github.com/Tharun2075/coldstart">How ColdStart works</a></footer>
+</div>
+<script src="/assets/batch.js" defer></script>
+</body>
+</html>
