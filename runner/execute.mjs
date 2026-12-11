@@ -33,7 +33,7 @@ const stripMark = (out) => String(out).split("\n").filter((l) => !l.startsWith(C
 
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
 function runAs(cmd, cwd, timeoutMs, { background = false } = {}) {
-  const child = spawn("sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
+  const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
     `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c",
     `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n' "$PWD"; exit $__cs_rc`],
     { stdio: ["ignore", "pipe", "pipe"] });
@@ -50,7 +50,7 @@ function runAs(cmd, cwd, timeoutMs, { background = false } = {}) {
 }
 
 function killAll() {
-  spawnSync("sudo", ["-n", "pkill", "-KILL", "-u", "coldstart"]);
+  spawnSync("/usr/bin/sudo", ["-n", "/usr/bin/pkill", "-KILL", "-u", "coldstart"]);
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

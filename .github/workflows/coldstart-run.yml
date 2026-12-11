@@ -114,6 +114,13 @@ jobs:
           sudo mkdir -p /opt/cs-shot && sudo cp bundle/runner/shot.mjs /opt/cs-shot/
           (cd /opt/cs-shot && sudo npm install --no-save --no-audit --no-fund playwright-core@1.49.1 >/dev/null)
           sudo chmod -R a+rX /opt/cs-shot
+          # Repository code must not plant files where trusted code looks for programs (the evil fixture found
+          # /usr/local/bin and /opt/cs-shot writable): no group/other write on any PATH folder or the screenshot tool.
+          for d in $(echo "$PATH:/usr/local/bin:/usr/local/sbin:$PYDIR" | tr ':' ' ') /opt/cs-shot; do
+            [ -d "$d" ] || continue
+            sudo chmod go-w "$d" || true; sudo find "$d" -maxdepth 1 -perm /022 ! -type l -exec chmod go-w {} + 2>/dev/null || true
+          done
+          sudo chown -R root:root /opt/cs-shot /usr/local/bin
           ls -l /opt/google/chrome/chrome-sandbox
       - name: Run README steps on the clean runner
         # No secrets in this job. The runner process only gets the OIDC request
