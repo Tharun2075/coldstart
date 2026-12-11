@@ -246,6 +246,7 @@ export class Store extends DurableObject {
   /** OIDC-authenticated progress event (already verified by the Worker). Cannot finalise. */
   progress(job_id: string, ev: any) {
     return this.ctx.storage.transactionSync(() => {
+      this.expireStale(Date.now()); // the timeout is decided in the same transaction as the write
       const row = this.one(`SELECT * FROM runs WHERE job_id=?`, job_id);
       if (!row) return { code: 404, error: "unknown job" };
       if (row.github_run_id && String(row.github_run_id) !== String(ev.run_id))
@@ -287,6 +288,9 @@ export class Store extends DurableObject {
   /** HMAC-authenticated final result; canonical card compare-and-set keyed owner/repo@sha. */
   finalize(job_id: string, f: any) {
     return this.ctx.storage.transactionSync(() => {
+      // A result that arrives after the 12-minute run timer cannot revive the card, even when the
+      // timeout has not been read yet: expire first, inside the same transaction as the write.
+      this.expireStale(Date.now());
       const row = this.one(`SELECT * FROM runs WHERE job_id=?`, job_id);
       if (!row) return { code: 404, error: "unknown job" };
       const bind = finalBindingError(row.github_run_id, row.source_sha, f);

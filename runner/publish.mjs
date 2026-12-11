@@ -12,6 +12,16 @@ const JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const STATUSES = ["passed", "failed", "timed_out", "not_run", "running", "interrupted"];
 const MAX_BODY = 1.9 * 1024 * 1024;
 
+const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
+/** The probe answered for this step: integer HTTP code and the URL hit is the planned ready URL on loopback. */
+export function probed(p, r) {
+  if (!Number.isInteger(r?.http_status) || r.http_status < 100 || r.http_status > 599 || typeof r?.ready_url_hit !== "string") return false;
+  try {
+    const want = new URL(p.ready_url), hit = new URL(r.ready_url_hit);
+    return hit.protocol === want.protocol && hit.port === want.port && hit.pathname === want.pathname && LOOPBACK_HOSTS.includes(hit.hostname);
+  } catch { return false; }
+}
+
 export function buildFinal(plan, result, env = {}) {
   const planned = plan?.steps ?? [];
   const got = Array.isArray(result?.steps) ? result.steps : [];
@@ -19,6 +29,9 @@ export function buildFinal(plan, result, env = {}) {
     const r = got[i] ?? {};
     let status = STATUSES.includes(r.status) ? r.status : "not_run";
     if (status === "running") status = "interrupted";
+    // A server step counts as passed only with the probe's own record: an HTTP code and a loopback
+    // variant of the planned ready URL. A bare "passed" (or a log line saying so) is a self-claim.
+    if (p.kind === "server" && status === "passed" && !probed(p, r)) status = "not_run";
     return {
       index: i, title: p.title, command: p.command, cwd: p.cwd, kind: p.kind, ready_url: p.ready_url ?? null,
       status,
