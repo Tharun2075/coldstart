@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, str, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, str, verdictOf } from "./validate.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
 export function scrubPaths(s: unknown): string {
@@ -83,9 +83,11 @@ export function publicGalleryDoc(doc: any) {
   const rows = (Array.isArray(doc?.rows) ? doc.rows : []).map((r: any) => {
     const o: Record<string, unknown> = {};
     for (const k of PUBLIC_ROW_KEYS) if (r?.[k] !== undefined) o[k] = r[k];
+    if (!o.outcome) Object.assign(o, { outcome: "not_verified", started_cold: "unknown", proof: null,
+      verdict_reason: "legacy result, startup not verified" }); // snapshot written before the outcome model
     return o;
   });
-  return { generated_at: doc?.generated_at ?? null, counts: doc?.counts ?? null, rows };
+  return { generated_at: doc?.generated_at ?? null, counts: galleryCounts(rows as any), rows };
 }
 
 // Google Fonts is the one outside origin (brand typefaces); no inline script or style anywhere.

@@ -136,7 +136,7 @@ test("static scan: no page script parses HTML from strings and no page has inlin
 // ---- public JSON allowlist (ArgosX: 13 high findings were internal fields in public JSON) ----
 const STORED = {
   schema_version: 1, job_id: "abcd1234", status: "failed", state_version: 7, started_cold: "no",
-  repo: { url: "https://github.com/o/r", owner: "o", name: "r", sha: "a".repeat(40), commit_date: "2026-12-12T00:00:00Z" },
+  repo: { url: "https://github.com/o/r", owner: "Tharun2075", name: "coldstart-fixture-broken", sha: "a".repeat(40), commit_date: "2026-12-12T00:00:00Z" },
   extraction: { provider: "prune", model: "m", attempts: [{ provider: "prune", outcome: "ok", detail: "x" }], rejected: ["rm -rf /"],
     receipt_signature: "0123456789abcdef0123456789", routed_model: "r", cache_hit: false, gateway_provider: "g", latency_ms: 5, readme_url: "https://github.com/o/r/blob/a/README.md" },
   window: { start: "a", end: "b" }, checks: null, batch_id: "bsecret", ip_hash: "deadbeef",
@@ -184,7 +184,9 @@ test("every response gets the security headers: strict CSP without unsafe-inline
 test("a gallery document stored before the allowlist is cut to the public row keys on read", async () => {
   const { publicGalleryDoc } = await import("../src/public.ts");
   const doc = publicGalleryDoc({ generated_at: "x", counts: { total: 1 }, rows: [{ job_id: "abcd", repo: "a/b", card_url: "https://x/c/abcd", machine: "m", run_url: "u", model: "q", ip_hash: "h" }] });
-  assert.deepEqual(Object.keys(doc.rows[0]).sort(), ["job_id", "repo"]);
+  assert.deepEqual(Object.keys(doc.rows[0]).sort(), ["job_id", "outcome", "proof", "repo", "started_cold", "verdict_reason"]);
+  assert.equal(doc.rows[0].outcome, "not_verified"); // legacy snapshot row: relabelled, never a verdict
+  assert.equal(doc.counts.not_verified, 1);
 });
 
 test("every response goes through the Worker (static pages too), so the header wrapper covers the whole site", async () => {

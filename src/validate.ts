@@ -108,7 +108,7 @@ export type Blame = (typeof BLAMES)[number];
 export const blameOf = (ff: any): Blame | null => (BLAMES.includes(ff?.blame) ? ff.blame : null);
 
 // ---------- outcome model (P4) ----------
-export const OUTCOMES = ["started", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "no_quickstart"] as const;
+export const OUTCOMES = ["started", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "not_verified", "no_quickstart"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 export type StartedCold = "yes" | "no" | "unknown" | "not_applicable" | null;
 export interface Proof { kind: "server" | "cli" | "tests" | "installed"; text: string; label?: string }
@@ -130,7 +130,13 @@ export function commandKind(cmd: string): "install" | "test" | "neutral" | "run"
  * Only readme_problem and needs_tool are "did not start cold" (started_cold "no"); a runner fault or an
  * unfinished run is "Not decided" (started_cold "unknown") and never counts against the repository.
  */
-export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null }):
+/** Ship gate (judge plan W1): until the Prune full-README coverage pass is finished, only our own fixtures may get a
+ * README verdict; any other repository's suspected README fault shows "not verified" (grey, not counted). */
+export const README_COVERAGE_FINISHED = false;
+export const README_VERDICT_REPOS = new Set(["tharun2075/coldstart-fixture", "tharun2075/coldstart-fixture-broken", "tharun2075/coldstart-fixture-evil"]);
+const repoKey = (p: any) => `${p?.repo?.owner ?? ""}/${p?.repo?.name ?? ""}`.toLowerCase();
+
+export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
   const st = p?.status ?? "";
   if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
@@ -140,8 +146,11 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
     const srv = steps.find((x: any) => x.kind === "server");
     if (srv) {
       const url = srv.ready_url_hit || srv.ready_url || "the local URL";
-      return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "server",
-        text: Number.isInteger(srv.http_status) ? `server answered HTTP ${srv.http_status} at ${url}` : `server answered (HTTP below 500) at ${url}` } };
+      if (!Number.isInteger(srv.http_status)) return { outcome: "not_verified", started_cold: "unknown", proof: null,
+        reason: "legacy result, startup not verified: this run is older than ColdStart's HTTP status record" };
+      if (srv.http_status >= 400) return { outcome: "not_verified", started_cold: "unknown", proof: null,
+        reason: `the server answered HTTP ${srv.http_status} at ${url}, so the page did not load; startup not verified` };
+      return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "server", text: `server answered HTTP ${srv.http_status} at ${url}` } };
     }
     const kinds = steps.map((x: any) => commandKind(x.command ?? ""));
     const last = [...steps].reverse().find((x: any, i: number) => kinds[steps.length - 1 - i] === "run");
@@ -154,7 +163,12 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
         : "installed: the README's install commands exited 0; nothing was started" } };
   }
   const b = st === "failed" ? blameOf(p.first_failure) : null;
-  if (b === "readme") return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+  if (b === "readme") {
+    if (README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(repoKey(p)))
+      return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+    return { outcome: "not_verified", started_cold: "unknown", proof: null,
+      reason: `README problem suspected, not verified: ${str(p.first_failure?.reason, 200) || "a README command failed"}` };
+  }
   if (b === "prerequisite") return { outcome: "needs_tool", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
   const why = b === "environment" ? str(p.first_failure?.reason, 300)
     : st === "failed" ? "our runner could not decide who is at fault (no recorded blame)"
@@ -168,7 +182,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
 export function galleryCounts(rows: { outcome?: string | null; provider?: string | null }[]) {
   const n = (o: Outcome) => rows.filter((r) => r.outcome === o).length;
   const c = { total: rows.length, started: n("started"), steps_passed: n("steps_passed"), readme_problem: n("readme_problem"),
-    needs_tool: n("needs_tool"), inconclusive_runner: n("inconclusive_runner"), no_quickstart: n("no_quickstart"),
+    needs_tool: n("needs_tool"), inconclusive_runner: n("inconclusive_runner"), not_verified: n("not_verified"), no_quickstart: n("no_quickstart"),
     answered_by_prune: rows.filter((r) => r.provider === "prune").length };
   return { ...c, started_cold: c.started, failed_cold: c.readme_problem + c.needs_tool, runner_problem: c.inconclusive_runner,
     incomplete: c.inconclusive_runner };

@@ -7,9 +7,10 @@ import { createHints, decideBlame, readmeEvidence } from "../runner/blame.mjs";
 import { commandKind, verdictOf } from "../src/validate.ts";
 import { dispatchLeft, takeDispatch } from "../src/db.ts";
 
-const failedCard = (step: any, ctx: any = {}) => {
+const FIXTURE = { owner: "Tharun2075", name: "coldstart-fixture-broken" };
+const failedCard = (step: any, ctx: any = {}, repo: any = { owner: "pallets", name: "flask" }) => {
   const first_failure = { ...step, ...decideBlame(step, ctx) };
-  return { first_failure, ...verdictOf({ status: "failed", first_failure }) };
+  return { first_failure, ...verdictOf({ status: "failed", first_failure, repo }) };
 };
 
 test("mfg4ceww1wf2 / bhvr: an interactive scaffold prompt is Not decided (unknown), never red", () => {
@@ -59,10 +60,26 @@ test("README blame needs evidence: an install line anywhere in the README makes 
   // ...but a README with no install anywhere keeps the red README verdict, with the failing line quoted.
   const md2 = "# fixture\n## Quickstart\n```bash\nnpm run dev\n```";
   const r = failedCard({ index: 0, command: "npm run dev", status: "failed", exit_code: 127, log_tail: "sh: 1: vite: not found" },
-    { evidence: readmeEvidence(md2, ["npm run dev"]), ran: ["npm run dev"] });
+    { evidence: readmeEvidence(md2, ["npm run dev"]), ran: ["npm run dev"] }, FIXTURE);
   assert.equal(r.outcome, "readme_problem");
   assert.equal(r.started_cold, "no");
   assert.deepEqual(r.first_failure.evidence, [{ n: 4, text: "npm run dev" }]);
+  // Ship gate: the same README fault on a repository that is not our fixture is grey "not verified", never red.
+  const g = failedCard({ index: 0, command: "npm run dev", status: "failed", exit_code: 127, log_tail: "sh: 1: vite: not found" },
+    { evidence: readmeEvidence(md2, ["npm run dev"]), ran: ["npm run dev"] }, { owner: "vuejs", name: "vue-hackernews-2.0" });
+  assert.equal(g.outcome, "not_verified");
+  assert.equal(g.started_cold, "unknown");
+  assert.match(String(g.reason), /^README problem suspected, not verified/);
+});
+
+test("server answers: HTTP 4xx is not a start, and a legacy run without a recorded status is relabelled", () => {
+  const run = (http_status?: number) => verdictOf({ status: "passed", steps: [{ status: "passed", kind: "server", command: "npm start",
+    ready_url: "http://127.0.0.1:8080/", ...(http_status ? { http_status } : {}) }] });
+  assert.equal(run(200).outcome, "started");
+  assert.equal(run(404).outcome, "not_verified");
+  assert.match(String(run(404).reason), /HTTP 404 .* startup not verified/);
+  assert.equal(run().outcome, "not_verified");
+  assert.match(String(run().reason), /^legacy result, startup not verified/);
 });
 
 test("a tool named in the README prerequisites is needs_tool (red, did not start cold)", () => {
