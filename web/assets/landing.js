@@ -41,22 +41,19 @@ function node(tag, cls, text) {
 }
 
 /** One honest category per run: a fault of our runner is never put on the repo. */
-function category(r) {
-  if (r.started_cold === "yes") return "yes";
-  if (r.status === "no_quickstart") return "noqs";
-  if (r.started_cold !== "no") return "runner";
-  const b = r.first_failure && r.first_failure.blame;
-  return b === "prerequisite" ? "tool" : b === "environment" ? "runner" : "readme";
-}
-const CHIP = { yes: ["passed", "starts cold"], readme: ["failed", "README problem"], tool: ["interrupted", "needs extra tool"],
-  runner: ["interrupted", "runner problem"], noqs: ["interrupted", "no quickstart"] };
+const BY_OUTCOME = { started: "yes", steps_passed: "steps", readme_problem: "readme", needs_tool: "tool", inconclusive_runner: "runner", no_quickstart: "noqs" };
+function category(r) { return BY_OUTCOME[r.outcome] || "runner"; }
+// Red only for a README fault or a missing tool; "not decided" is grey and never counted against the repo.
+const CHIP = { yes: ["passed", "starts cold"], steps: ["neutral", "installed / tests passed"], readme: ["failed", "README problem"],
+  tool: ["failed", "needs extra tool"], runner: ["neutral", "not decided"], noqs: ["neutral", "no quickstart"] };
 function verdictChip(r) { const [cls, t] = CHIP[category(r)]; return node("span", `chip ${cls}`, t); }
 function reasonText(r) {
   const c = category(r), ff = r.first_failure;
-  if (c === "yes") return `Every README step passed${r.has_screenshot ? " and the app answered" : ""}.`;
+  if (r.proof) return `${r.proof.text.replace(/^./, (x) => x.toUpperCase())}${r.proof.label ? ` (${r.proof.label})` : ""}.`;
   if (c === "noqs") return "The README has no runnable quickstart, so nothing was run.";
-  if (ff && ff.reason) return ff.reason.replace(/^our runner: /, "Our runner: ").replace(/^./, (x) => x.toUpperCase()) + ".";
-  return c === "runner" ? "Our runner did not finish this run." : "A README step failed.";
+  if (c === "runner") return `Not decided: ${r.verdict_reason || "our runner could not finish"}.`;
+  if (ff && ff.reason) return ff.reason.replace(/^./, (x) => x.toUpperCase()) + ".";
+  return "A README step failed.";
 }
 
 function commitsText(c) {
@@ -74,7 +71,7 @@ function renderGallery() {
   }
   for (const r of rows) {
     const a = node("a", "g-item");
-    a.href = r.card_url && r.card_url.startsWith(location.origin) ? r.card_url : `/c/${encodeURIComponent(r.job_id)}`;
+    a.href = `/c/${encodeURIComponent(r.job_id)}`;
     const head = node("div", "g-top");
     head.append(node("span", "g-repo", r.repo), verdictChip(r));
     a.append(head, node("p", "g-reason", reasonText(r)));
@@ -105,7 +102,7 @@ document.querySelectorAll(".filter").forEach((b) => b.addEventListener("click", 
     const g = await r.json();
     gRows = Array.isArray(g.rows) ? g.rows : [];
     const c = g.counts || {};
-    gCount.textContent = gRows.length ? `${c.started_cold} of ${c.total} started cold · ${c.readme_problem ?? c.failed_cold} README problem · ${c.needs_tool ?? 0} need an extra tool · ${c.runner_problem ?? c.incomplete} runner problem (ours, not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.${c.answered_by_prune != null ? ` README steps read by Prune in ${c.answered_by_prune} of ${c.total} runs.` : ""}` : "";
+    gCount.textContent = gRows.length ? `${c.started ?? c.started_cold} of ${c.total} started cold · ${c.steps_passed ?? 0} installed / tests passed (nothing to start) · ${c.readme_problem} README problem · ${c.needs_tool ?? 0} need an extra tool · ${c.inconclusive_runner ?? c.runner_problem} not decided (our runner, not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.${c.answered_by_prune != null ? ` README steps read by Prune in ${c.answered_by_prune} of ${c.total} runs.` : ""}` : "";
     const m = gRows.map((r) => r.machine).find(Boolean);
     if (m) gMachine.textContent = `Machine for every run: ${m}. Nothing project-specific is preinstalled.`;
     renderGallery();

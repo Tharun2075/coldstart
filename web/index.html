@@ -34,7 +34,7 @@
             <li class="bad"><span class="chip failed">exit 127</span><code>npm run dev</code></li>
           </ol>
           <pre class="mini-log">sh: 1: vite: not found</pre>
-          <p class="pane-f">Started cold: <strong class="bad-t">no</strong>. The README never runs <code>npm install</code>. <a href="/c/jnspkpvsayax">Open the card</a></p>
+          <p class="pane-f"><strong class="bad-t">Did not start cold</strong>: the README never runs <code>npm install</code> (README line quoted on the card). <a href="/c/jnspkpvsayax">Open the card</a></p>
         </div>
       </div>
 
@@ -55,15 +55,17 @@
     <section class="gallery" id="gallery" aria-labelledby="g-h">
       <div class="g-head">
         <h2 id="g-h">Real runs, already finished</h2>
+        <p class="g-note">Third-party demo repos, not HackOdisha submissions. The commit-window badge uses the HackOdisha window only to show the check.</p>
         <p class="g-count" id="g-count" aria-live="polite"></p>
       </div>
       <p class="g-machine" id="g-machine"></p>
       <div class="filters" role="group" aria-label="Filter the gallery">
         <button type="button" class="filter on" data-f="all" aria-pressed="true">All</button>
         <button type="button" class="filter" data-f="yes" aria-pressed="false">Starts cold</button>
+        <button type="button" class="filter" data-f="steps" aria-pressed="false">Installed / tests passed</button>
         <button type="button" class="filter" data-f="readme" aria-pressed="false">README problem</button>
         <button type="button" class="filter" data-f="tool" aria-pressed="false">Needs extra tool</button>
-        <button type="button" class="filter" data-f="runner" aria-pressed="false">Runner problem</button>
+        <button type="button" class="filter" data-f="runner" aria-pressed="false">Not decided</button>
       </div>
       <div id="g-list" class="g-list"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
     </section>
@@ -71,7 +73,7 @@
     <section class="how" aria-label="How it works">
       <div><h3>1. Read</h3><p>The README at one exact commit is turned into at most six shell steps. Only commands written in the README are kept.</p></div>
       <div><h3>2. Run cold</h3><p>Each step runs on a fresh GitHub Actions machine as an unprivileged user, with no secrets and a two-minute limit.</p></div>
-      <div><h3>3. Show</h3><p>A public card with the verdict <em>started cold: yes / no / incomplete</em>, the first failing step and its real error.</p></div>
+      <div><h3>3. Show</h3><p>A public card with one verdict: <em>started cold</em> (with the proof: HTTP code or exit 0), <em>did not start cold</em> (README lines quoted), or <em>not decided</em> when our runner was the problem.</p></div>
     </section>
   </main>
   <footer class="note">

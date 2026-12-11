@@ -51,8 +51,10 @@ function cold(r) {
   if (r.status === "waiting") return el("span", { class: "chip", text: r.ahead ? `waiting (${r.ahead} ahead)` : "waiting" });
   if (r.status === "queued") return el("span", { class: "chip", text: "queued" });
   if (r.status === "running") return el("span", { class: "chip running", text: "running" });
-  const v = r.started_cold;
-  return el("span", { class: `chip ${v === "yes" ? "passed" : v === "no" ? "failed" : "interrupted"}`, text: v === "yes" ? "yes" : v === "no" ? "no" : r.status === "no_quickstart" ? "no quickstart" : "incomplete" });
+  const OUT = { started: ["passed", "started"], steps_passed: ["neutral", "installed / tests passed"], readme_problem: ["failed", "README problem"],
+    needs_tool: ["failed", "needs extra tool"], inconclusive_runner: ["neutral", "not decided"], no_quickstart: ["neutral", "no quickstart"] };
+  const [cls, t] = OUT[r.outcome] || ["neutral", "not decided"];
+  return el("span", { class: `chip ${cls}`, text: t });
 }
 
 function commits(k) {
@@ -69,7 +71,7 @@ function render(b) {
   const c = b.counts;
   const head = el("div", { class: "batch-head" },
     el("h1", { class: "page-h", text: `Batch check: ${c.finished} of ${c.total} finished` }),
-    el("p", { class: "lede-s", text: `${c.started_cold} started cold, ${c.failed_cold} failed cold${c.waiting ? `, ${c.waiting} waiting for a runner (4 run at a time)` : ""}. Window ${fmt(b.window.start)} → ${fmt(b.window.end)} UTC.` }));
+    el("p", { class: "lede-s", text: `${c.started ?? c.started_cold} started cold, ${c.failed_cold} did not start cold, ${c.inconclusive_runner ?? 0} not decided (our runner, not counted)${c.waiting ? `, ${c.waiting} waiting for a runner (4 run at a time)` : ""}. Window ${fmt(b.window.start)} → ${fmt(b.window.end)} UTC.` }));
   const table = el("table", { class: "batch" },
     el("thead", {}, el("tr", {}, ["Repository", "Started cold", "First failing step", "Commits in window", "Licence", "Card"].map((h) => el("th", { scope: "col", text: h })))),
     el("tbody", {}, b.rows.map((r) => el("tr", {},
@@ -77,7 +79,7 @@ function render(b) {
       el("td", { "data-h": "Started cold" }, cold(r)),
       el("td", { "data-h": "First failing step" }, r.first_failure
         ? el("div", {}, el("code", { text: r.first_failure.command }), r.first_failure.line ? el("div", { class: "err-line", text: r.first_failure.line }) : null)
-        : el("span", { class: "empty", text: TERMINAL.includes(r.status) ? (r.started_cold === "yes" ? "none" : "–") : "…" })),
+        : el("span", { class: "empty", text: TERMINAL.includes(r.status) ? (r.outcome === "started" || r.outcome === "steps_passed" ? "none" : "–") : "…" })),
       el("td", { "data-h": "Commits in window" }, commits(r.commits)),
       el("td", { "data-h": "Licence" }, el("span", { class: r.license ? "ok-t" : r.license === false ? "bad-t" : "empty", text: r.license ? "yes" : r.license === false ? "no" : "–" })),
       el("td", { "data-h": "Card" }, el("a", { href: `/c/${r.job_id}`, text: "Open card" }))))));
@@ -88,7 +90,7 @@ function render(b) {
   copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Link copied"; } catch { copy.textContent = "Copy failed: use the address bar"; } });
   parts.push(el("div", { class: "actions" }, copy, el("a", { href: "/batch", text: "Check another list" })));
   view.replaceChildren(...parts);
-  document.title = `Batch: ${c.started_cold}/${c.total} started cold · ColdStart`;
+  document.title = `Batch: ${c.started ?? c.started_cold}/${c.total} started cold · ColdStart`;
 }
 
 async function tick() {
@@ -106,6 +108,6 @@ async function tick() {
 
 if (id) {
   view.hidden = false;
-  view.replaceChildren(el("div", { class: "skeleton", style: "width:50%" }), el("div", { class: "skeleton", style: "width:80%" }), el("p", { class: "state-msg", text: "Loading batch…" }));
+  view.replaceChildren(el("div", { class: "skeleton w50" }), el("div", { class: "skeleton w80" }), el("p", { class: "state-msg", text: "Loading batch…" }));
   tick();
 } else form();

@@ -27,12 +27,28 @@ const CHIP = { pending: "waiting", running: "running", passed: "passed", failed:
 const clean = (s) => String(s || "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "");
 const secs = (ms) => (ms == null ? "" : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+// One outcome per card (CONTRACT.md "outcome"). Only readme_problem and needs_tool are red.
+const OUTCOME = {
+  started: { cls: "yes", lead: "Started cold: ", word: "yes" },
+  steps_passed: { cls: "steps", lead: "", word: "Installed / tests passed" },
+  readme_problem: { cls: "no", lead: "", word: "Did not start cold" },
+  needs_tool: { cls: "no", lead: "", word: "Did not start cold" },
+  inconclusive_runner: { cls: "unknown", lead: "", word: "Not decided" },
+  no_quickstart: { cls: "unknown", lead: "", word: "No quickstart to run" },
+};
+const titleWord = (p) => (OUTCOME[p.outcome] ? `${OUTCOME[p.outcome].lead}${OUTCOME[p.outcome].word}` : "running");
+
+function verdictLine(p) {
+  if (p.proof) return el("p", { class: "proof-line" }, el("strong", { text: p.proof.text }), p.proof.label ? ` · ${p.proof.label}` : "");
+  if (p.outcome === "inconclusive_runner") return el("p", { class: "proof-line", text: `Not decided: ${p.verdict_reason || "our runner could not finish"}. This is not counted against the repository.` });
+  if (p.outcome === "readme_problem" || p.outcome === "needs_tool") return el("p", { class: "proof-line", text: p.verdict_reason || "" });
+  return null;
+}
+
 function verdict(p) {
-  const v = p.started_cold;
-  const word = v === "yes" ? "yes" : v === "no" ? "no" : v === "incomplete" ? "incomplete" : "…";
-  const cls = v || "pending";
-  const h = el("h1", {}, "Started cold: ", el("span", { class: "word", text: word }));
-  const sec = el("section", {}, el("div", { class: `verdict ${cls}` }, h));
+  const o = OUTCOME[p.outcome] || { cls: "pending", lead: "Started cold: ", word: "…" };
+  const h = el("h1", {}, o.lead, el("span", { class: "word", text: o.word }));
+  const sec = el("section", {}, el("div", { class: `verdict ${o.cls}` }, h), verdictLine(p));
   if (!TERMINAL.includes(p.status)) sec.append(el("p", { class: "status-line" }, el("span", { class: "pulse", "aria-hidden": "true" }), p.status === "waiting" && p.ahead ? `Waiting for a free runner: ${p.ahead} job${p.ahead === 1 ? "" : "s"} ahead. ColdStart runs 4 at a time.` : STATUS_TEXT[p.status] || p.status));
   else if (p.status === "no_quickstart") sec.append(el("p", { class: "status-line", text: "No runnable quickstart commands were found in the README, so nothing was run." }));
   if (p.error && p.status !== "passed") sec.append(el("p", { class: "state-msg", text: p.error }));
@@ -52,7 +68,7 @@ function verdict(p) {
   return sec;
 }
 
-const BLAME_LABEL = { readme: "README problem", prerequisite: "Needs an extra tool", environment: "Runner problem (ours)" };
+const BLAME_LABEL = { readme: "README problem", prerequisite: "Needs an extra tool", environment: "Not decided (our runner)" };
 const PROVIDER_NAME = { prune: "Prune", featherless: "Featherless AI", claude: "Claude" };
 /** "Steps extracted by <provider> (<model>)"; Prune adds its routed model and receipt. */
 function providerLine(ex) {
@@ -96,7 +112,7 @@ function stepItem(s, i) {
   const facts = [];
   if (s.exit_code != null) facts.push(`exit ${s.exit_code}`);
   if (s.duration_ms != null) facts.push(secs(s.duration_ms));
-  if (s.kind === "server") facts.push(s.status === "passed" ? `server answered on ${s.ready_url}` : `server, expected on ${s.ready_url}`);
+  if (s.kind === "server") facts.push(s.status === "passed" ? (s.http_status ? `server answered HTTP ${s.http_status} at ${s.ready_url_hit || s.ready_url}` : `server answered on ${s.ready_url}`) : `server, expected on ${s.ready_url}`);
   if (s.cwd && s.cwd !== ".") facts.push(`in ./${s.cwd}`);
   const main = el("div", { class: "step-main" },
     el("div", { class: "step-title", text: s.title || `Step ${i + 1}` }), cmd,
@@ -155,24 +171,28 @@ function render(p) {
   const card = el("div", { class: "card" }, verdict(p), checksSection(p));
   if (p.first_failure) {
     const f = p.first_failure;
-    card.append(el("section", {}, el("div", { class: "failure" },
+    card.append(el("section", {}, el("div", { class: `failure ${f.blame === "environment" ? "undecided" : ""}` },
       el("h2", { text: `First failure: step ${f.index + 1}` }),
       el("div", { class: "cmd", text: f.command || "" }),
       f.log ? el("pre", { class: "log", text: clean(f.log).split("\n").slice(-12).join("\n") }) : null,
       f.blame ? el("p", { class: `blame ${BLAME_LABEL[f.blame] ? f.blame : ""}` }, el("strong", { text: `${BLAME_LABEL[f.blame] || "Fault"}: ` }), f.reason || "") : null,
-      f.blame === "environment" ? el("p", { class: "blame-sub", text: "This is ColdStart's fault, not the repository's; it is not counted against the README." }) : null,
+      f.blame === "environment" ? el("p", { class: "blame-sub", text: "ColdStart could not decide this one; it is not counted against the repository." }) : null,
+      f.evidence && f.evidence.length ? el("blockquote", { class: "evidence", "aria-label": "README lines" },
+        el("p", { class: "blame-sub", text: "From the README at this commit:" }),
+        f.evidence.map((l) => el("div", { class: "cmd", text: `line ${l.n}: ${l.text}` }))) : null,
+      f.evidence_note ? el("p", { class: "blame-sub", text: f.evidence_note }) : null,
       f.suggestion && f.blame === "readme" ? el("p", { class: "suggest" }, el("strong", { text: "Suggestion: " }), f.suggestion) : null,
       f.blame_note ? el("p", { class: "blame-sub", text: `${f.blame_note} (a hint only; the fault above comes from fixed rules).` }) : null)));
   }
   const steps = p.steps || [];
-  const sec = el("section", {}, el("h2", { style: "font-size:18px;margin-bottom:8px", text: "Steps from the README" }));
+  const sec = el("section", {}, el("h2", { class: "steps-head", text: "Steps from the README" }));
   if (!steps.length) sec.append(el("p", { class: "empty", text: TERMINAL.includes(p.status) ? "No steps were run." : "Reading the README at the exact commit…" }));
   else sec.append(el("ol", { class: "steps" }, steps.map(stepItem)));
   card.append(sec);
   if (TERMINAL.includes(p.status)) {
     const copy = el("button", { class: "ghost", type: "button", text: "Copy share link" });
     copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(p.card_url || location.href); copy.textContent = "Link copied"; }
+      try { await navigator.clipboard.writeText(location.href); copy.textContent = "Link copied"; }
       catch { copy.textContent = "Copy failed: use the address bar"; }
     });
     const proofBtn = p.status === "error" ? null : el("button", { class: "ghost", type: "button", "aria-expanded": "false", text: "Proof of work (Fueler)" });
@@ -181,7 +201,7 @@ function render(p) {
     if (proofBtn) proofBtn.addEventListener("click", () => toggleProof(card, proofBtn, p));
   }
   app.replaceChildren(card);
-  document.title = `${p.repo?.owner}/${p.repo?.name}: started cold ${p.started_cold || "…"} · ColdStart`;
+  document.title = `${p.repo?.owner}/${p.repo?.name}: ${titleWord(p)} · ColdStart`;
 }
 
 /** Fueler proof-of-work block: copyable markdown + JSON link. Honest: it never posts anywhere. */

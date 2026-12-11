@@ -61,6 +61,16 @@ h2.sub { font-size: 18px; margin-bottom: 10px; }
 .verdict.yes .word { color: var(--success); }
 .verdict.no .word { color: var(--highlight); }
 .verdict.incomplete .word { color: var(--warn); }
+.verdict.steps .word { color: var(--ink); }
+.verdict.unknown .word, .verdict.pending .word { color: var(--muted); }
+.proof-line { margin: 6px 0 0; font-size: 15px; color: var(--muted); }
+.proof-line strong { color: var(--ink); font-family: var(--mono); font-weight: 600; }
+.failure.undecided { border-left-color: var(--line); }
+.failure.undecided h2 { color: var(--muted); }
+.evidence { margin: 10px 0 0; padding: 8px 12px; border-left: 2px solid var(--line); }
+.evidence .cmd { font-size: 13px; }
+.steps-head { font-size: 18px; margin-bottom: 8px; }
+.skeleton.w40 { width: 40%; } .skeleton.w50 { width: 50%; } .skeleton.w55 { width: 55%; } .skeleton.w70 { width: 70%; } .skeleton.w80 { width: 80%; }
 .meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 14px; margin-top: 12px; }
 .meta dt { color: var(--muted); }
 .meta dd { margin: 0; font-family: var(--mono); font-size: 13px; word-break: break-all; }
@@ -169,6 +179,8 @@ textarea.pow { width: 100%; font: 13px/1.5 var(--mono); background: var(--bg); c
 .g-reason { margin: 4px 0 6px; font-size: 14px; color: var(--ink); }
 .g-machine { margin: -4px 0 12px; font-size: 13px; color: var(--muted); }
 .blame { margin: 12px 0 0; font-size: 15px; }
+.g-note { color: var(--muted); font-size: 14px; margin: 4px 0 0; flex-basis: 100%; }
 .blame.readme strong { color: var(--highlight); }
-.blame.prerequisite strong, .blame.environment strong { color: var(--warn); }
+.blame.prerequisite strong { color: var(--warn); }
+.blame.environment strong { color: var(--muted); }
 .blame-sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
