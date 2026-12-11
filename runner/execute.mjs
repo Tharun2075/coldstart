@@ -5,6 +5,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { LOG_TAIL, log, progress, readJson, tail } from "./lib.mjs";
+import { checkContent } from "./materialize.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
 const plan = readJson(planPath, {});
@@ -47,6 +48,37 @@ function runAs(cmd, cwd, timeoutMs, { background = false } = {}) {
     child.on("close", (code, signal) => { if (t) clearTimeout(t); resolve({ code: code ?? (signal ? 137 : 1), timedOut }); });
   });
   return { child, done, output: () => out };
+}
+
+/** Write a materialize step's README bytes as `coldstart`, inside the work folder, never over an existing file or link.
+ *  The bytes are re-checked against the plan's sha256 first and the written file is hashed again after. */
+export const WRITE_SCRIPT = `set -e
+cd -- "$CS_DIR"
+d=$(dirname -- "$CS_PATH")
+mkdir -p -- "$d"
+real=$(realpath -e -- "$d")
+case "$real/" in "$CS_WS"/*) ;; *) echo "refused: $CS_PATH would be outside the work folder"; exit 3;; esac
+if [ -e "$CS_PATH" ] || [ -L "$CS_PATH" ]; then echo "refused: $CS_PATH already exists in the repository; not overwritten"; exit 4; fi
+set -o noclobber
+cat > "$CS_PATH"
+sha256sum -- "$CS_PATH" | cut -c1-64`;
+
+async function writeFileAs(s, cwd) {
+  const c = checkContent(s);
+  if (c.error) return { code: 2, out: `refused: ${c.error}` };
+  if (!(cwd === WS || cwd.startsWith(WS + "/"))) return { code: 3, out: "refused: the current folder is outside the work folder" };
+  const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
+    `CS_DIR=${cwd}`, `CS_PATH=${s.path}`, `CS_WS=${WS}`, "/bin/bash", "-c", WRITE_SCRIPT], { stdio: ["pipe", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { out += d; });
+  child.stdin.end(c.bytes);
+  const code = await new Promise((r) => child.on("close", (k) => r(k ?? 1)));
+  const got = out.trim().split("\n").pop();
+  if (code === 0 && got !== s.sha256) return { code: 5, out: `${out}\nrefused: written file hash ${got} differs from the README's ${s.sha256}` };
+  if (code !== 0) return { code, out };
+  const [a, z] = s.readme_lines;
+  return { code: 0, out: `wrote ${s.path} from README lines ${a}–${z} (${c.bytes.length} bytes, sha256 ${s.sha256.slice(0, 12)})` };
 }
 
 function killAll() {
@@ -142,7 +174,14 @@ async function main() {
     await progress(seq++, { event: "step", index: s.index, status: "running" });
     const t0 = Date.now();
     log(`step ${s.index + 1}: ${s.command}`);
-    if (s.kind === "server") {
+    if (s.kind === "materialize") {
+      const r = await writeFileAs(s, cwd);
+      s.duration_ms = Date.now() - t0;
+      s.exit_code = r.code;
+      s.status = r.code === 0 ? "passed" : "failed";
+      s.log_tail = tail(r.out);
+      if (s.status !== "passed") failed = true;
+    } else if (s.kind === "server") {
       const run = runAs(s.command, cwd, limit, { background: true });
       let exited = null;
       run.done.then((r) => { exited = r; });

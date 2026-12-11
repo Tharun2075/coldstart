@@ -4,6 +4,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { decideBlame } from "./blame.mjs";
 import { SHIELD_REASON } from "./extract.mjs";
+import { fileMeta, matchesReadme } from "./materialize.mjs";
 import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
@@ -23,7 +24,9 @@ export function probed(p, r) {
   } catch { return false; }
 }
 
-export function buildFinal(plan, result, env = {}) {
+/** readmeBuf: the README bytes GitHub serves at plan.sha (fetched here); a materialize step whose recorded byte range
+ *  no longer hashes to its sha256 is not counted as passed. null = could not fetch, the extract job's check stands. */
+export function buildFinal(plan, result, env = {}, readmeBuf = null) {
   const planned = plan?.steps ?? [];
   const got = Array.isArray(result?.steps) ? result.steps : [];
   const steps = planned.map((p, i) => {
@@ -33,12 +36,19 @@ export function buildFinal(plan, result, env = {}) {
     // A server step counts as passed only with the probe's own record: an HTTP code and a loopback
     // variant of the planned ready URL. A bare "passed" (or a log line saying so) is a self-claim.
     if (p.kind === "server" && status === "passed" && !probed(p, r)) status = "not_run";
+    const file = fileMeta(p);
+    let log_tail = typeof r.log_tail === "string" ? tail(r.log_tail, LOG_TAIL) : "";
+    if (file && readmeBuf && !matchesReadme(p, readmeBuf)) {
+      if (status === "passed") status = "failed";
+      log_tail = `${log_tail}\nrefused by publish: README lines ${file.lines.join("–")} no longer hash to ${file.sha256.slice(0, 12)}`.trim();
+    }
     return {
       index: i, title: p.title, command: p.command, cwd: p.cwd, kind: p.kind, ready_url: p.ready_url ?? null,
       status,
       exit_code: Number.isInteger(r.exit_code) ? r.exit_code : null,
       duration_ms: Number.isInteger(r.duration_ms) ? r.duration_ms : null,
-      log_tail: typeof r.log_tail === "string" ? tail(r.log_tail, LOG_TAIL) : "",
+      log_tail,
+      ...(file ? { file } : {}),
       screenshot: typeof r.screenshot === "string" && JPEG.test(r.screenshot) ? r.screenshot : null,
       suggestion: typeof r.suggestion === "string" ? r.suggestion.slice(0, 300) : null,
       ran_in: typeof r.ran_in === "string" && /^[~/][\w./@+-]*$/.test(r.ran_in) ? r.ran_in.slice(0, 200) : null,
@@ -63,7 +73,8 @@ export function buildFinal(plan, result, env = {}) {
     ...decideBlame(ff, { prereqs: plan?.prereqs ?? "", repoName: plan?.name ?? "",
       createHints: Array.isArray(plan?.create_hints) ? plan.create_hints : [],
       evidence: plan?.evidence && typeof plan.evidence === "object" ? plan.evidence : undefined,
-      ran: steps.filter((s) => s.index <= ff.index).map((s) => s.command) }),
+      ran: steps.filter((s) => s.index <= ff.index).map((s) => s.command),
+      wrote: steps.filter((s) => s.file && s.status === "passed").map((s) => s.file.path.split("/").pop()) }),
     blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null } : null;
   const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;
@@ -91,13 +102,19 @@ export function buildFinal(plan, result, env = {}) {
 /** W3 run manifest: sha256 of the README GitHub serves at the extracted SHA (the same API and ref the
  *  extract job read). Trusted job, no repo code involved. Any failure leaves the digest out (null). */
 export async function readmeDigest(plan, f = fetch, token = process.env.GITHUB_TOKEN) {
+  const b = await readmeBytes(plan, f, token);
+  return b ? createHash("sha256").update(b).digest("hex") : null;
+}
+
+/** The README bytes GitHub serves at plan.sha, or null. */
+export async function readmeBytes(plan, f = fetch, token = process.env.GITHUB_TOKEN) {
   if (!plan?.owner || !plan?.name || !/^[0-9a-f]{40}$/.test(plan?.sha || "")) return null;
   try {
     const r = await f(`https://api.github.com/repos/${plan.owner}/${plan.name}/readme?ref=${plan.sha}`, {
       headers: { accept: "application/vnd.github.raw+json", "user-agent": "coldstart", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       signal: AbortSignal.timeout(15000) });
     if (!r.ok) return null;
-    return createHash("sha256").update(Buffer.from(await r.arrayBuffer())).digest("hex");
+    return Buffer.from(await r.arrayBuffer());
   } catch { return null; }
 }
 
@@ -122,8 +139,9 @@ async function send(body) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const body = buildFinal(plan, result, process.env);
-  body.readme_sha256 = await readmeDigest(plan);
+  const readmeBuf = await readmeBytes(plan);
+  const body = buildFinal(plan, result, process.env, readmeBuf);
+  body.readme_sha256 = readmeBuf ? createHash("sha256").update(readmeBuf).digest("hex") : null;
   log(`readme sha256 ${body.readme_sha256 ?? "not available"}`);
   log(`verdict ${body.status}; steps ${body.steps.map((s) => s.status).join(",")}`);
   if (!(await send(body))) process.exit(1);

@@ -5,6 +5,7 @@ export const API = (process.env.COLDSTART_API || "").replace(/\/$/, "");
 export const JOB_ID = process.env.JOB_ID || "";
 export const RUN_ID = process.env.GITHUB_RUN_ID || process.env.RUN_ID || "";
 export const RUN_ATTEMPT = process.env.GITHUB_RUN_ATTEMPT || process.env.RUN_ATTEMPT || "1";
+import { checkContent, MAX_FILES } from "./materialize.mjs";
 export const MAX_STEPS = 6;
 export const MAX_STEP_SECONDS = 120;
 export const LOG_TAIL = 16 * 1024;
@@ -57,6 +58,20 @@ export function validateSteps(input) {
   const list = Array.isArray(input) ? input : [];
   for (const s of list) {
     if (out.length >= MAX_STEPS) { rejected.push("more than 6 steps"); break; }
+    if (s?.kind === "materialize") {
+      // Built only by runner/materialize.mjs materializeStep (bytes copied from the README); re-checked here.
+      if (out.filter((x) => x.kind === "materialize").length >= MAX_FILES) { rejected.push(`more than ${MAX_FILES} files to write`); continue; }
+      const c = checkContent(s);
+      if (c.error) { rejected.push(`materialize ${String(s.path).slice(0, 80)}: ${c.error}`); continue; }
+      const ln = Array.isArray(s.readme_lines) && s.readme_lines.every(Number.isInteger) ? s.readme_lines : null;
+      const rb = Array.isArray(s.readme_bytes) && s.readme_bytes.every(Number.isInteger) ? s.readme_bytes : null;
+      if (!ln || !rb) { rejected.push(`materialize ${s.path}: no README position`); continue; }
+      out.push({ title: String(s.title || `Save the README's code as ${s.path}`).slice(0, 120), command: String(s.command).slice(0, 1000),
+        cwd: ".", kind: "materialize", ready_url: null, timeout_seconds: 10, capture_screenshot: false,
+        path: s.path, sha256: s.sha256, bytes: c.bytes.length, readme_lines: ln, readme_bytes: rb, anchor: s.anchor ?? null,
+        content_b64: s.content_b64 });
+      continue;
+    }
     if (!s || typeof s.command !== "string" || !s.command.trim()) { rejected.push("empty command"); continue; }
     const command = s.command.trim().slice(0, 1000);
     if (/^\s*git\s+clone\b/.test(command)) { rejected.push(`skipped clone: ${command}`); continue; }
@@ -80,6 +95,8 @@ export function validateSteps(input) {
     });
     if (kind === "server") break; // a server step must be last
   }
+  // A written file only counts when a README command runs after it: no trailing (or file-only) plans.
+  while (out.length && out[out.length - 1].kind === "materialize") rejected.push(`materialize ${out.pop().path}: no README command runs after it`);
   return { steps: out, rejected };
 }
 

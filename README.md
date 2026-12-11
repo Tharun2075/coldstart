@@ -46,6 +46,25 @@ gets the same machine, and every card prints it (versions read on the runner bef
   `~/go/bin` (go install), `~/.local/bin` (pip --user, uv tool), `~/.bun/bin`
 - steps run like one terminal session: a `cd` in one step carries to the next
 
+### Step types
+
+| kind | what runs | where its text comes from |
+| --- | --- | --- |
+| `command` | one README shell line, exit code recorded | must appear verbatim in the README |
+| `server` | the last README line that keeps running; passes only when our probe gets HTTP 2xx/3xx on loopback | verbatim in the README |
+| `materialize` | writes one file the README tells you to save ("save this as app.py", "Save the code above as `main.go`") | the file bytes are copied byte-for-byte from the README code fence, never from a model |
+
+A `materialize` step is chosen by the extractor (Prune first, then Claude) but checked by fixed rules in
+`runner/materialize.mjs`: the file name must sit in the fence's own header (info string or first-line
+comment), in the line(s) right before it, or in a "the code above" line right after it; a model-sent
+`content` must equal that fence or the step is refused; at most 3 files of 16 KB; relative paths inside
+the work folder only (no `..`, no absolute path, no dotfiles except `.env.example`); never over an
+existing file or link. The extract job records the README lines and sha256, the unprivileged execute job
+re-checks the hash and writes the file as the `coldstart` user, and publish re-hashes the same README byte
+range at the same commit. The card shows it as "wrote app.py from README lines 23–30 (sha256 d23d5910e64b)".
+A written file is setup only: it never counts as a pass on its own, and a plan with nothing to run after it
+drops it.
+
 ## What the verdict means
 
 Every finished card has exactly one outcome (`outcome` in the JSON, computed by `verdictOf` in
@@ -191,7 +210,8 @@ per hour; `scripts/build-evidence.sh` regenerates it.
 ColdStart executes arbitrary public code, so a run is split into three jobs:
 
 - **extract** (trusted): reads the README at an exact commit SHA and asks an LLM for at most 6 steps.
-  A step is kept only if its command is written verbatim in the README, so no hidden "repair" commands.
+  A step is kept only if its command is written verbatim in the README, so no hidden "repair" commands;
+  a file step (`materialize`) is kept only if its bytes are a README code fence tied to that file name.
   It also computes the hackathon checks (commits in window, LICENSE, quickstart) from a blobless clone
   without running any code. It never runs the target repository.
 - **execute** (untrusted, no secrets): the clean machine described in [What "cold" means](#what-cold-means);

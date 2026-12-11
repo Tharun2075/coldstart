@@ -19,6 +19,8 @@ const INTERACTIVE_RE = /(creation|operation|setup|installation) (was )?cancell?e
 const RUN_FILE_RE = /^\s*(?:go run|python3?|node|bun|deno run|ruby)\s+([\w./-]+\.(?:go|py|js|mjs|ts|rb))\b/;
 const NO_FILE_RE = /no such file or directory|can't open file|Cannot find module/i;
 const SELF_INSTALL_RE = /is in the main module|ENOSELF|Refusing to install package with name/i;
+/** Go: a "your first app" file saved inside the library's own folder sits next to the library package. */
+const GO_TWO_PACKAGES_RE = /found packages \w+ \([\w.-]+\.go\) and main \([\w.-]+\.go\)/;
 
 const PLAIN = {
   readme: "README skips a step",
@@ -119,7 +121,8 @@ export function decideBlame(step, ctx = {}) {
     if (missed.length) return { blame: "environment",
       reason: `our step extraction missed a README step: the README installs ${tool ? `${tool} ` : "dependencies "}on line ${missed.map((l) => l.n).join(", ")}, which ColdStart did not run`,
       evidence: missed, evidence_note: "extraction missed a README step" };
-    const save = (ev.saves ?? []).find((sv) => at.length && sv.n < at[0].n && !INSTALL_LINE_RE.test(String(step?.command)));
+    const wrote = ctx.wrote ?? []; // files a materialize step already wrote from the README: no "could not save" excuse
+    const save = (ev.saves ?? []).find((sv) => at.length && sv.n < at[0].n && !wrote.includes(sv.file) && !INSTALL_LINE_RE.test(String(step?.command)));
     if (save) return { blame: "environment",
       reason: `our runner could not save the README's example code as ${save.file} first; ColdStart only runs commands`,
       evidence: [save, ...at].slice(0, 3),
@@ -136,6 +139,8 @@ function decideBlameCore(step, ctx) {
   const log = String(step?.log_tail ?? step?.log ?? "");
   const cmd = String(step?.command ?? "");
   const repo = String(ctx.repoName ?? "").toLowerCase();
+  if (step?.kind === "materialize")
+    return { blame: "environment", reason: "our runner could not write the README's example file (see the step log)" };
   if (step?.status === "timed_out")
     return { blame: "environment", reason: "our runner could not finish the step within our 120-second limit" };
   if (step?.status === "interrupted")
@@ -146,10 +151,12 @@ function decideBlameCore(step, ctx) {
     return { blame: "environment", reason: "our runner could not reach the network or package registry" };
   if (SELF_INSTALL_RE.test(log))
     return { blame: "environment", reason: "our runner could not run a 'use this library' step inside the library's own folder" };
+  if (GO_TWO_PACKAGES_RE.test(log))
+    return { blame: "environment", reason: "our runner could not run a 'your first app' example inside the library's own folder: Go sees the library and the example as two packages there" };
   if (INTERACTIVE_RE.test(log))
     return { blame: "environment", reason: "our runner could not answer the command's interactive prompts (no terminal, no one to answer)" };
   const runFile = RUN_FILE_RE.exec(cmd);
-  if (runFile && NO_FILE_RE.test(log) && (ctx.createHints ?? []).includes(runFile[1].split("/").pop()))
+  if (runFile && NO_FILE_RE.test(log) && (ctx.createHints ?? []).includes(runFile[1].split("/").pop()) && !(ctx.wrote ?? []).includes(runFile[1].split("/").pop()))
     return { blame: "environment", reason: `our runner could not save the README's example code as ${runFile[1]} first; ColdStart only runs commands` };
   const npx = /^\s*npx\s+(?:-y\s+|--yes\s+)?([@\w./-]+)/.exec(cmd);
   if (npx && step.exit_code === 127 && repo && npx[1].replace(/@[^/]*$/, "").toLowerCase() === repo)

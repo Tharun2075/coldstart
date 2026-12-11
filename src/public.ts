@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
 import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
@@ -25,6 +25,7 @@ function publicStep(s: any) {
     status: s?.status ?? "pending", exit_code: Number.isInteger(s?.exit_code) ? s.exit_code : null,
     duration_ms: Number.isInteger(s?.duration_ms) ? s.duration_ms : null,
     log_tail: runnerText(s?.log_tail ?? "") ?? "", screenshot: typeof s?.screenshot === "string" ? s.screenshot : null,
+    ...(s?.kind === "materialize" && sanitizeFile(s?.file) ? { file: sanitizeFile(s.file) } : {}),
   };
 }
 

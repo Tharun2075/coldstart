@@ -33,6 +33,18 @@ export const JPEG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 export const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : null);
 const int = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
 
+/** A materialize step's file record (README byte copy): path, README lines, sha256, bytes. Never the content. */
+export function sanitizeFile(f: any) {
+  const path = typeof f?.path === "string" && /^[\w.+-]+(\/[\w.+-]+)*$/.test(f.path) && f.path.length <= 200
+    && !f.path.split("/").some((x: string) => x === ".." || (x.startsWith(".") && x !== ".env.example")) ? f.path : null;
+  const lines = Array.isArray(f?.lines) && f.lines.length === 2 && f.lines.every((n: unknown) => Number.isInteger(n) && (n as number) > 0) ? [f.lines[0], f.lines[1]] : null;
+  const sha256 = typeof f?.sha256 === "string" && /^[0-9a-f]{64}$/.test(f.sha256) ? f.sha256 : null;
+  const bytes = Number.isInteger(f?.bytes) && f.bytes > 0 && f.bytes <= 16384 ? f.bytes : null;
+  if (!path || !lines || !sha256 || !bytes) return null;
+  const anchor = ["header", "before", "after"].includes(f?.anchor) ? f.anchor : null;
+  return { path, lines, sha256, bytes, anchor };
+}
+
 /** Final steps come from the untrusted execute job via the publisher: keep allowlisted, typed fields only. */
 export function sanitizeSteps(steps: any[]) {
   return steps.slice(0, 6).map((s: any, i: number) => ({
@@ -40,7 +52,8 @@ export function sanitizeSteps(steps: any[]) {
     title: str(s?.title, 200) ?? `Step ${i + 1}`,
     command: str(s?.command, 1000) ?? "",
     cwd: str(s?.cwd, 200) ?? ".",
-    kind: s?.kind === "server" ? "server" : "command",
+    kind: s?.kind === "server" ? "server" : s?.kind === "materialize" && sanitizeFile(s?.file) ? "materialize" : "command",
+    ...(s?.kind === "materialize" && sanitizeFile(s?.file) ? { file: sanitizeFile(s.file) } : {}),
     ready_url: str(s?.ready_url, 200),
     status: STEP_STATUSES.includes(s?.status) ? s.status : "not_run",
     exit_code: int(s?.exit_code),
@@ -189,7 +202,8 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
       proof: { kind: "security", text: `security self-test: ${denied} attempts denied`, label: "our own attack fixture, not an app start" } };
   }
   if (st === "passed") {
-    const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed");
+    // A written README file is setup, never the proof: only command and server steps decide the outcome.
+    const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed" && x?.kind !== "materialize");
     const srv = steps.find((x: any) => x.kind === "server");
     if (srv) {
       const url = srv.ready_url_hit || srv.ready_url || "the local URL";

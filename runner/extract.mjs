@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
+import { fileMeta, materializeStep } from "./materialize.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -20,6 +21,7 @@ const ghHeaders = (accept = "application/vnd.github+json") => ({
 
 const SYSTEM = `You turn a README's quickstart into shell steps for a fresh developer machine: Ubuntu with Node LTS + npm, pnpm and yarn (corepack), bun, Python 3 + pip + uv, Go, make, git. The repository is already cloned and the terminal starts in the repository root.
 Return ONLY a JSON object: {"prerequisites":["tools the README says you must have first"],"steps":[{"title":"...","command":"...","cwd":".","timeout_seconds":120,"kind":"command|server","ready_url":"http://127.0.0.1:PORT/"}]}
+A step that saves a README code block as a file is {"title":"...","kind":"materialize","path":"app.py"} (no command, no content).
 Rules:
 - Copy commands VERBATIM from the README, in README order. NEVER add or change a command (no extra flags, no --dir), even if the project obviously needs it (if the README skips an install step, do NOT add one: we are testing the README as written).
 - The steps run one after another in ONE terminal session: a "cd" carries over to the next step. Keep the README's own "mkdir X" and "cd X" lines as their own steps and leave cwd "." (only skip "git clone" and the "cd <repo>" right after it).
@@ -27,6 +29,7 @@ Rules:
 - At most 6 steps.
 - A command that keeps running (a dev server, "npm run dev", "npm start", "python -m http.server", "flask run"...) is kind "server", must be the LAST step, and needs ready_url: the loopback URL where it serves (use the port the README or tool implies, e.g. Vite 5173, Next/CRA 3000).
 - A library or CLI README counts too: its install line ("pip install flask", "go get ...", "npm install x", "go install ...@latest") and a first command it shows to try are the quickstart steps.
+- When the README tells the reader to save a code block as a named file and then run it ("save this as app.py", "Save the code above as main.go", "create hello.py:"), put a materialize step with that exact file name right before the command that uses it. Never write the file content yourself: ColdStart copies it from the README. At most 3 materialize steps, and only for file names the README itself gives.
 - Return {"steps":[]} ONLY if the README contains no shell command at all for installing, building or running.
 - Output raw JSON only: no markdown fence, no prose before or after.`;
 
@@ -197,6 +200,7 @@ export function ruleBased(md, repoName) {
 /** A long-running command must be a server step, else it would just time out. */
 function markServers(steps, readme) {
   return steps.map((s) => {
+    if (s.kind === "materialize") return s;
     if (s.kind !== "server" && SERVER_RE.test(s.command))
       return { ...s, kind: "server", ready_url: `http://127.0.0.1:${guessPort(readme, s.command)}/` };
     if (s.kind === "server" && !s.ready_url) return { ...s, ready_url: `http://127.0.0.1:${guessPort(readme, s.command)}/` };
@@ -254,9 +258,18 @@ export function hackathonChecks(owner, name, sha, window) {
 
 const norm = (x) => x.replace(/\s+/g, " ").trim();
 /** Evidence rule: a model may only pick commands that literally appear in the README; no hidden repairs. */
-export function onlyFromReadme(steps, readme, rejected) {
+export function onlyFromReadme(steps, readme, rejected, readmeBuf = Buffer.from(String(readme), "utf8")) {
   const hay = norm(readme);
-  return (Array.isArray(steps) ? steps : []).filter((s) => {
+  return (Array.isArray(steps) ? steps : []).flatMap((s) => {
+    // A file step keeps README bytes only: materializeStep copies the fence the README ties to this name.
+    if (s?.kind === "materialize") {
+      const m = materializeStep(s, readmeBuf);
+      if (m.error) rejected.push(m.error);
+      return m.error ? [] : [m.step];
+    }
+    return [s];
+  }).filter((s) => {
+    if (s?.kind === "materialize") return true;
     const ok = typeof s?.command === "string" && hay.includes(norm(s.command));
     if (!ok) rejected.push(`not in README, dropped: ${String(s?.command).slice(0, 200)}`);
     return ok;
@@ -281,7 +294,8 @@ async function main() {
     const rr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/readme?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
     if (rr.status === 404) { plan.checks.quickstart = false; throw new Error("no README found at this commit"); }
     if (!rr.ok) throw new Error(`README fetch ${rr.status}`);
-    const readme = await rr.text();
+    const readmeBuf = Buffer.from(await rr.arrayBuffer()); // raw bytes: materialize steps copy from these
+    const readme = readmeBuf.toString("utf8");
     plan.readme_url = `https://github.com/${m[1]}/${m[2]}/blob/${plan.sha}/README.md`;
     plan.prereqs = prerequisitesText(readme); // rule-based; used for failure blame
     CONTEXT = `Repository: ${m[1]}/${m[2]}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`;
@@ -290,7 +304,7 @@ async function main() {
     plan.extraction.attempts.push(...won.attempts);
     if (won.name) {
       const r = won.r;
-      const v = validateSteps(markServers(onlyFromReadme(r.json.steps, readme, plan.rejected), readme));
+      const v = validateSteps(markServers(onlyFromReadme(r.json.steps, readme, plan.rejected, readmeBuf), readme));
       plan.extraction = { ...plan.extraction, provider: won.name, model: r.model,
         ...(r.receipt_signature ? { receipt_signature: r.receipt_signature } : {}),
         ...(r.routed_model ? { routed_model: r.routed_model } : {}),
@@ -311,10 +325,11 @@ async function main() {
     plan.coverage = await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps);
     log(`coverage: ${plan.coverage.verdict} ${plan.coverage.reasons.join(" | ").slice(0, 300)}`);
     plan.checks.quickstart = plan.steps.length > 0;
-    plan.create_hints = createHints(readme, plan.steps.map((s) => s.command)); // used for failure blame
+    const cmds = plan.steps.map((s) => (s.kind === "materialize" ? "" : s.command)); // index-aligned with steps
+    plan.create_hints = createHints(readme, cmds); // used for failure blame
     // README blame needs evidence: scan the FULL README here (trusted job, no code runs) for install
     // lines, "save this as" hints and where each step's command appears; publish quotes these lines.
-    plan.evidence = readmeEvidence(readme, plan.steps.map((s) => s.command));
+    plan.evidence = readmeEvidence(readme, cmds);
   } catch (e) {
     plan.error = String(e.message);
     log("extract error:", plan.error);
@@ -331,7 +346,8 @@ async function main() {
         latency_ms: plan.extraction.latency_ms ?? null, cost_usd: plan.extraction.cost_usd ?? null,
         cost_without_prune_usd: plan.extraction.cost_without_prune_usd ?? null },
       coverage: plan.coverage ?? null,
-      steps: plan.steps.map(({ title, command, cwd, kind, ready_url }) => ({ title, command, cwd, kind, ready_url })) }, "coldstart");
+      steps: plan.steps.map((s) => ({ title: s.title, command: s.command, cwd: s.cwd, kind: s.kind, ready_url: s.ready_url,
+        ...(fileMeta(s) ? { file: fileMeta(s) } : {}) })) }, "coldstart");
   }
 }
 

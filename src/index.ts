@@ -368,8 +368,8 @@ async function progress(req: Request, env: Env, id: string) {
       cost_without_prune_usd: Number.isFinite(x.cost_without_prune_usd) && x.cost_without_prune_usd >= 0 ? x.cost_without_prune_usd : null };
     ev.commit_date = str(ev.commit_date, 40);
     ev.checks = ev.checks ?? null; // typed by sanitizeChecks in the store
-    ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url }) =>
-      ({ title, command, cwd, kind, ready_url }));
+    ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url, file }: any) =>
+      ({ title, command, cwd, kind, ready_url, ...(file ? { file } : {}) }));
   }
   const res: any = await store(env).progress(id, ev);
   if (res.snapshot && res.payload) await kvPut(env, res.payload);
