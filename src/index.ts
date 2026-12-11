@@ -419,6 +419,10 @@ export default {
     ctx.waitUntil(pump(env)); // dispatch queued batch jobs even when nobody is polling
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    if (req.method === "HEAD") { // answer HEAD like GET, without a body (scanners and curl -I)
+      const r = await route(new Request(req, { method: "GET" }), env, ctx);
+      return withSecurityHeaders(new Response(null, r));
+    }
     return withSecurityHeaders(await route(req, env, ctx));
   },
 } satisfies ExportedHandler<Env>;
