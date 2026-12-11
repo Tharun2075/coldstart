@@ -50,11 +50,11 @@ flowchart LR
   W -->|snapshot run:id| KV[(Workers KV<br/>card snapshots)]
   W -->|workflow_dispatch<br/>max 4 active| GA
 
-  subgraph GA[GitHub Actions: coldstart-run.yml]
+  subgraph GA["GitHub Actions: coldstart-run.yml"]
     direction TB
-    X[extract - trusted<br/>pin SHA, read README,<br/>LLM chain Prune, Featherless, Claude,<br/>rule-based fallback; never runs code]
-    E[execute - untrusted, no secrets<br/>clone SHA, run steps as user coldstart,<br/>loopback screenshot]
-    P[publish - trusted<br/>recompute verdict from execute output]
+    X["extract - trusted<br/>pin SHA, read README,<br/>LLM chain Prune, Featherless, Claude,<br/>rule-based fallback, never runs code"]
+    E["execute - untrusted, no secrets<br/>clone SHA, run steps as user coldstart,<br/>loopback screenshot"]
+    P["publish - trusted<br/>recompute verdict from execute output"]
     X --> E --> P
   end
 
