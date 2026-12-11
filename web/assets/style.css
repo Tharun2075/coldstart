@@ -162,3 +162,6 @@ a.sample:hover { border-color: var(--accent); }
 footer.note p { margin: 0 0 8px; }
 @media (max-width: 720px) { .split { grid-template-columns: 1fr; } }
 .g-list > .empty, .g-list > .state-msg, .g-list > .skeleton { grid-column: 1 / -1; }
+textarea.pow { width: 100%; font: 13px/1.5 var(--mono); background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; resize: vertical; }
+.proof-of-work .actions { margin-top: 10px; }
+.proof-of-work .actions a { font-size: 14px; }

@@ -5,7 +5,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
 import { admit, memo } from "./batch";
 import { allowedEvents, verifyHmacParts } from "./auth";
-import { galleryCounts, JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
+import { fuelerExport, galleryCounts, JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
 
 export { Store };
 
@@ -314,6 +314,15 @@ async function getCard(env: Env, id: string) {
   return json(best, 200, terminal ? { "cache-control": "public, max-age=30" } : {});
 }
 
+// ---------- GET /api/cards/:id/fueler.json ----------
+async function getFueler(env: Env, id: string, origin: string) {
+  const live = await store(env).getJob(id);
+  const p = live?.payload ?? await env.RUNS.get<Payload>(`run:${id}`, "json").catch(() => null);
+  if (!p) return json({ error: "No such card." }, 404);
+  if (!TERMINAL.includes(p.status) || p.status === "error") return json({ error: "This run has not finished yet; proof of work is ready when it ends." }, 409);
+  return json(fuelerExport(p, origin), 200, { "cache-control": "public, max-age=60", "access-control-allow-origin": "*" });
+}
+
 // ---------- callbacks ----------
 async function verifyOidc(env: Env, req: Request) {
   const auth = req.headers.get("authorization") ?? "";
@@ -433,6 +442,8 @@ export default {
       m = /^\/api\/batches\/(b[a-z0-9]{4,40})$/.exec(p);
       if (m && req.method === "GET") return getBatch(env, m[1], ctx);
       if (/^\/b\/b[a-z0-9]{4,40}\/?$/.test(p) || p === "/batch" || p === "/batch/") return env.ASSETS.fetch(new URL("/batch", url));
+      m = /^\/api\/cards\/([a-z0-9-]{4,40})\/fueler\.json$/.exec(p);
+      if (m && req.method === "GET") return getFueler(env, m[1], url.origin);
       m = /^\/api\/cards\/([a-z0-9-]{4,40})$/.exec(p);
       if (m && req.method === "GET") return getCard(env, m[1]);
       m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/(progress|final)$/.exec(p);

@@ -160,10 +160,43 @@ function render(p) {
       try { await navigator.clipboard.writeText(p.card_url || location.href); copy.textContent = "Link copied"; }
       catch { copy.textContent = "Copy failed: use the address bar"; }
     });
-    card.append(el("section", { class: "actions" }, copy, el("span", { class: "empty", text: `Finished ${new Date(p.updated_at).toUTCString()}` })));
+    const proofBtn = p.status === "error" ? null : el("button", { class: "ghost", type: "button", "aria-expanded": "false", text: "Proof of work (Fueler)" });
+    const actions = el("section", { class: "actions" }, copy, proofBtn, el("span", { class: "empty", text: `Finished ${new Date(p.updated_at).toUTCString()}` }));
+    card.append(actions);
+    if (proofBtn) proofBtn.addEventListener("click", () => toggleProof(card, proofBtn, p));
   }
   app.replaceChildren(card);
   document.title = `${p.repo?.owner}/${p.repo?.name}: started cold ${p.started_cold || "…"} · ColdStart`;
+}
+
+/** Fueler proof-of-work block: copyable markdown + JSON link. Honest: it never posts anywhere. */
+async function toggleProof(card, btn, p) {
+  const open = card.querySelector("section.proof-of-work");
+  if (open) { open.remove(); btn.setAttribute("aria-expanded", "false"); return; }
+  btn.setAttribute("aria-expanded", "true");
+  const sec = el("section", { class: "proof-of-work" }, el("h2", { class: "sub", text: "Proof of work for Fueler" }),
+    el("p", { class: "empty", text: "Loading…" }));
+  card.append(sec);
+  const jsonUrl = `/api/cards/${encodeURIComponent(p.job_id)}/fueler.json`;
+  try {
+    const r = await fetch(jsonUrl);
+    const f = await r.json();
+    if (!r.ok) throw new Error(f.error || `HTTP ${r.status}`);
+    const ta = el("textarea", { class: "pow", readonly: "readonly", rows: "8", "aria-label": "Proof of work text" });
+    ta.value = f.markdown;
+    const cp = el("button", { class: "ghost", type: "button", text: "Copy text" });
+    cp.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(f.markdown); cp.textContent = "Copied"; }
+      catch { ta.select(); cp.textContent = "Select and copy by hand"; }
+    });
+    sec.replaceChildren(el("h2", { class: "sub", text: "Proof of work for Fueler" }), ta,
+      el("div", { class: "actions" }, cp,
+        el("a", { href: jsonUrl, rel: "noopener", text: "JSON" }),
+        el("a", { href: "https://fueler.io", rel: "noopener", target: "_blank", text: "Add it to your Fueler profile" })),
+      el("p", { class: "empty", text: f.note }));
+  } catch (e) {
+    sec.replaceChildren(el("p", { class: "state-msg error", text: `Could not build the proof of work: ${e.message}` }));
+  }
 }
 
 function showError(text) {

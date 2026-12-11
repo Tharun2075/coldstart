@@ -103,3 +103,31 @@ export function galleryCounts(rows: { started_cold: string | null }[]) {
     failed_cold: rows.filter((r) => r.started_cold === "no").length,
     incomplete: rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no").length };
 }
+
+/** Fueler proof-of-work export for one finished card. Text only; ColdStart never posts to Fueler. */
+export function fuelerExport(p: any, origin: string) {
+  const repo = `${p?.repo?.owner}/${p?.repo?.name}`;
+  const sha = typeof p?.repo?.sha === "string" ? p.repo.sha : null;
+  const verdict = p?.started_cold ?? null;
+  const ff = p?.first_failure ?? null;
+  const first_failure = ff ? { step: Number(ff.index) + 1, command: String(ff.command ?? ""), exit_code: ff.exit_code ?? null } : null;
+  const card_url = `${origin}/c/${p.job_id}`;
+  const word = verdict === "yes" ? "starts cold" : verdict === "no" ? "fails cold" : "incomplete run";
+  const title = `ColdStart check: ${repo} ${word}`;
+  const lines = [
+    `### ${title}`,
+    ``,
+    `- Repository: https://github.com/${repo}${sha ? ` at commit ${sha.slice(0, 12)}` : ""}`,
+    `- Verdict: started cold **${verdict ?? "unknown"}** (README quickstart run on a clean GitHub Actions machine)`,
+    `- Steps run: ${(p?.steps ?? []).length}`,
+    first_failure ? `- First failure: step ${first_failure.step}, \`${first_failure.command}\` exited ${first_failure.exit_code ?? "without a code"}` : `- First failure: none`,
+    `- Evidence card: ${card_url}`,
+  ];
+  return {
+    schema: "coldstart.fueler.v1", title, repo, repo_url: `https://github.com/${repo}`, sha, verdict,
+    status: p?.status ?? null, first_failure, card_url, finished_at: p?.updated_at ?? null,
+    markdown: lines.join("\n"),
+    add_to_fueler: "https://fueler.io",
+    note: "Copy this into your Fueler proof-of-work profile yourself. ColdStart does not post to Fueler.",
+  };
+}
