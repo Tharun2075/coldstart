@@ -3,6 +3,7 @@
 // validates, enqueues (workflow_dispatch), verifies callbacks and serves state.
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
+import { JPEG_RE, sanitizeSteps } from "./validate";
 
 export { Store };
 
@@ -196,6 +197,16 @@ async function verifyOidc(env: Env, req: Request) {
   return c as Record<string, any>;
 }
 
+/** A callback's run must be the run recorded for the job; with none recorded, GitHub must
+ *  confirm that run is our workflow's run named "ColdStart <job_id>". */
+async function runBound(env: Env, id: string, recorded: string | null, run_id: string) {
+  if (recorded) return recorded === run_id;
+  if (!/^\d{1,20}$/.test(run_id)) return false;
+  const r = await gh(env, `/repos/${env.RUNNER_REPO}/actions/runs/${run_id}`);
+  const run: any = r.ok ? await r.json() : null;
+  return !!run && run.name === `ColdStart ${id}` && String(run.path ?? "").endsWith(`.github/workflows/${env.WORKFLOW_FILE}`);
+}
+
 async function progress(req: Request, env: Env, id: string) {
   let claims;
   try { claims = await verifyOidc(env, req); } catch (e) { return json({ error: `unauthorized: ${(e as Error).message}` }, 401); }
@@ -208,13 +219,8 @@ async function progress(req: Request, env: Env, id: string) {
   if (!Number.isInteger(ev.seq) || ev.seq < 0 || ev.seq >= 1_000_000) return json({ error: "bad seq" }, 400);
   const live = await store(env).getJob(id);
   if (!live) return json({ error: "unknown job" }, 404);
-  if (!live.run_id) {
-    // First callback without a dispatch-returned run id: confirm the run really is this job's run.
-    const r = await gh(env, `/repos/${env.RUNNER_REPO}/actions/runs/${claims.run_id}`);
-    const run: any = r.ok ? await r.json() : null;
-    if (!run || run.name !== `ColdStart ${id}` || !String(run.path ?? "").endsWith(env.WORKFLOW_FILE))
-      return json({ error: "run is not bound to this job" }, 403);
-  }
+  if (!(await runBound(env, id, live.run_id, String(claims.run_id))))
+    return json({ error: "run is not bound to this job" }, 403);
   ev.run_url = `https://github.com/${env.RUNNER_REPO}/actions/runs/${claims.run_id}`;
   const res: any = await store(env).progress(id, ev);
   if (res.snapshot && res.payload) await kvPut(env, res.payload);
@@ -247,8 +253,11 @@ async function final(req: Request, env: Env, id: string) {
   try { f = JSON.parse(raw); } catch { return json({ error: "bad json" }, 400); }
   if (f.job_id !== id || !FINAL_STATUSES.includes(f.status) || !f.run_id || !Array.isArray(f.steps ?? []))
     return json({ error: "invalid final body" }, 422);
-  if (f.final_screenshot && !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(f.final_screenshot)) f.final_screenshot = null;
-  for (const s of f.steps ?? []) if (s.screenshot && !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(s.screenshot)) s.screenshot = null;
+  const live = await store(env).getJob(id);
+  if (!live) return json({ error: "unknown job" }, 404);
+  if (!(await runBound(env, id, live.run_id, String(f.run_id)))) return json({ error: "run is not bound to this job" }, 403);
+  f.steps = sanitizeSteps(f.steps ?? []);
+  if (f.final_screenshot && !JPEG_RE.test(f.final_screenshot)) f.final_screenshot = null;
   const res: any = await store(env).finalize(id, f);
   if (res.code === 200 && res.payload) await kvPut(env, res.payload);
   return json({ ok: res.code === 200, duplicate: !!res.duplicate, cas: res.cas, error: res.error }, res.code);

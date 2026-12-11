@@ -3,8 +3,9 @@
 // A single instance ("global") serialises every write, and transactionSync gives
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
+import { cleanStepEvent, finalBindingError, startedCold, TERMINAL } from "./validate";
+export { TERMINAL };
 
-export const TERMINAL = ["passed", "failed", "incomplete", "no_quickstart", "error"];
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
 
 export interface Payload {
@@ -28,13 +29,6 @@ export interface Payload {
 }
 
 type Row = Record<string, any>;
-
-export function startedCold(status: string): Payload["started_cold"] {
-  if (status === "passed") return "yes";
-  if (status === "failed") return "no";
-  if (TERMINAL.includes(status)) return "incomplete";
-  return null;
-}
 
 export class Store extends DurableObject {
   sql: SqlStorage;
@@ -193,10 +187,9 @@ export class Store extends DurableObject {
         extra.base_card_version = card ? card.version : 0;
         snapshot = true;
       } else if (ev.event === "step") {
-        const s = p.steps[ev.index];
-        if (!s) return { code: 422, error: "unknown step index" };
-        Object.assign(s, { status: ev.status, exit_code: ev.exit_code ?? null, duration_ms: ev.duration_ms ?? null,
-                           log_tail: ev.log_tail ?? s.log_tail ?? "" });
+        const clean = cleanStepEvent(ev, p.steps.length);
+        if (typeof clean === "string") return { code: 422, error: clean };
+        Object.assign(p.steps[clean.index], clean.fields);
       } else return { code: 422, error: "unknown event" };
       const saved = this.save(row, p, extra);
       return { code: 200, payload: saved, snapshot };
@@ -208,8 +201,8 @@ export class Store extends DurableObject {
     return this.ctx.storage.transactionSync(() => {
       const row = this.one(`SELECT * FROM runs WHERE job_id=?`, job_id);
       if (!row) return { code: 404, error: "unknown job" };
-      if (row.github_run_id && String(row.github_run_id) !== String(f.run_id))
-        return { code: 403, error: "run does not belong to this job" };
+      const bind = finalBindingError(row.github_run_id, row.source_sha, f);
+      if (bind) return { code: bind.startsWith("run") ? 403 : 409, error: bind };
       const seen = this.one(`SELECT 1 AS x FROM events WHERE job_id=? AND run_id=? AND run_attempt=? AND seq=?`,
         job_id, String(f.run_id), String(f.run_attempt), 1_000_000);
       if (seen) return { code: 200, duplicate: true, payload: JSON.parse(row.payload_json) };
