@@ -9,9 +9,40 @@ code, a log tail, a local screenshot of any server it starts, and one verdict â€
 
 > HackOdisha 6.0 prototype, built 2026-12-12/13 by Dr. Tharun Reddy Kandukuri (solo).
 
+## Try it
+
+Live: https://coldstart.picchess.workers.dev
+
+- Known-good Vite fixture, started cold **yes**: https://coldstart.picchess.workers.dev/c/39jgutd2awol
+- Broken fixture (README forgets `npm install`), started cold **no**: https://coldstart.picchess.workers.dev/c/jnspkpvsayax
+
+## How it works
+
+1. `POST /api/jobs` (Cloudflare Worker) checks the repo is public and dispatches `.github/workflows/coldstart-run.yml`.
+2. **extract** pins the default branch to one commit SHA, reads the README and turns the quickstart into at most 6 steps
+   (provider chain: PRUNE, Featherless, Claude, then a rule-based extractor; the card names the one that answered).
+3. **execute** runs the steps on the clean runner and streams step status to the Worker.
+4. **publish** sends one signed final result; the Worker stores the card and serves it at `/c/{job_id}`.
+
+## Run your own
+
+```bash
+npm install
+npx wrangler kv namespace create RUNS      # put the id in wrangler.jsonc
+npx wrangler secret put GITHUB_TOKEN       # token with actions:write on your runner repo
+npx wrangler secret put CALLBACK_HMAC_SECRET
+npx wrangler secret put IP_SALT
+npm run deploy
+```
+
+In the runner repo set the Actions secrets `CALLBACK_HMAC_SECRET` (same value) and at least one of
+`ANTHROPIC_API_KEY`, `PRUNE_API_KEY`, `FEATHERLESS_API_KEY`, plus the variable `COLDSTART_API` (your Worker URL).
+Tests: `npm test` (callback validation) and `npm run typecheck`.
+
 ## Status
 
-Work in progress during the HackOdisha 6.0 build window.
+Work in progress during the HackOdisha 6.0 build window. Known gaps: the dispatch token is a broad token
+(to be replaced by a fine-grained token limited to this repo), no captcha yet, one fixed concurrency cap.
 
 ## Security model (prototype)
 
