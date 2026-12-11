@@ -1,0 +1,84 @@
+// Job 3 (trusted): read the plan and the (untrusted) execute result as DATA only,
+// recompute the verdict, and send one HMAC-signed final callback. If the execute
+// job produced nothing, synthesise an honest "incomplete" result.
+import { createHmac } from "node:crypto";
+import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
+
+const [planPath, resultPath] = process.argv.slice(2);
+const plan = readJson(planPath, null);
+const result = readJson(resultPath, null);
+const JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const STATUSES = ["passed", "failed", "timed_out", "not_run", "running", "interrupted"];
+const MAX_BODY = 1.9 * 1024 * 1024;
+
+export function buildFinal(plan, result, env = {}) {
+  const planned = plan?.steps ?? [];
+  const got = Array.isArray(result?.steps) ? result.steps : [];
+  const steps = planned.map((p, i) => {
+    const r = got[i] ?? {};
+    let status = STATUSES.includes(r.status) ? r.status : "not_run";
+    if (status === "running") status = "interrupted";
+    return {
+      index: i, title: p.title, command: p.command, cwd: p.cwd, kind: p.kind, ready_url: p.ready_url ?? null,
+      status,
+      exit_code: Number.isInteger(r.exit_code) ? r.exit_code : null,
+      duration_ms: Number.isInteger(r.duration_ms) ? r.duration_ms : null,
+      log_tail: typeof r.log_tail === "string" ? tail(r.log_tail, LOG_TAIL) : "",
+      screenshot: typeof r.screenshot === "string" && JPEG.test(r.screenshot) ? r.screenshot : null,
+      suggestion: typeof r.suggestion === "string" ? r.suggestion.slice(0, 300) : null,
+    };
+  });
+  let status, error = null;
+  if (!plan) { status = "incomplete"; error = `Extraction job did not finish (${env.EXTRACT_RESULT || "unknown"}).`; }
+  else if (plan.error) { status = plan.error.includes("README") ? "no_quickstart" : "incomplete"; error = plan.error; }
+  else if (!planned.length) { status = "no_quickstart"; error = "No runnable quickstart commands were found in the README."; }
+  else if (!result) { status = "incomplete"; error = `Execute job produced no result (${env.EXECUTE_RESULT || "unknown"}).`; }
+  else if (steps.some((s) => s.status === "failed" || s.status === "timed_out")) status = "failed";
+  else if (steps.every((s) => s.status === "passed")) status = "passed";
+  else { status = "incomplete"; error = typeof result.error === "string" ? result.error.slice(0, 2000) : "Not every step ran."; }
+  if (status === "incomplete" && !error && typeof result?.error === "string") error = result.error.slice(0, 2000);
+
+  const ff = steps.find((s) => s.status === "failed" || s.status === "timed_out");
+  const first_failure = ff ? { index: ff.index, title: ff.title, command: ff.command, exit_code: ff.exit_code,
+    status: ff.status, log: tail(ff.log_tail, 4000), suggestion: ff.suggestion } : null;
+  const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;
+  const body = {
+    job_id: JOB_ID || plan?.job_id, run_id: String(RUN_ID), run_attempt: String(RUN_ATTEMPT),
+    run_url: `https://github.com/${process.env.GITHUB_REPOSITORY || "Tharun2075/coldstart"}/actions/runs/${RUN_ID}`,
+    status, source_sha: plan?.sha ?? null, commit_date: plan?.commit_date ?? null,
+    extraction: plan ? { provider: plan.extraction?.provider ?? null, model: plan.extraction?.model ?? null,
+      receipt_signature: plan.extraction?.receipt_signature ?? null, routed_model: plan.extraction?.routed_model ?? null,
+      attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
+    steps, first_failure, final_screenshot: finalShot, error,
+  };
+  // Size budget: drop per-step screenshots first (the final one stays), then the final one.
+  if (JSON.stringify(body).length > MAX_BODY) for (const s of body.steps) if (s.screenshot !== body.final_screenshot) s.screenshot = null;
+  if (JSON.stringify(body).length > MAX_BODY) { for (const s of body.steps) s.screenshot = null; body.final_screenshot = null; }
+  return body;
+}
+
+async function send(body) {
+  const raw = JSON.stringify(body);
+  for (const wait of [0, 2, 5, 10]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait * 1000));
+    const ts = String(Math.floor(Date.now() / 1000));
+    const sig = createHmac("sha256", process.env.CALLBACK_HMAC_SECRET).update(`${ts}.${raw}`).digest("hex");
+    try {
+      const r = await fetch(`${API}/api/internal/jobs/${body.job_id}/final`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-coldstart-timestamp": ts, "x-coldstart-signature": `v1=${sig}` },
+        body: raw, signal: AbortSignal.timeout(20000),
+      });
+      const t = await r.text();
+      log(`final -> ${r.status} ${t.slice(0, 200)}`);
+      if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 429)) return r.ok;
+    } catch (e) { log("final send failed:", e.message); }
+  }
+  return false;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const body = buildFinal(plan, result, process.env);
+  log(`verdict ${body.status}; steps ${body.steps.map((s) => s.status).join(",")}`);
+  if (!(await send(body))) process.exit(1);
+}

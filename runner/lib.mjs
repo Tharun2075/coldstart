@@ -1,0 +1,81 @@
+// Shared helpers for the ColdStart runner jobs. Node built-ins only.
+import { readFileSync } from "node:fs";
+
+export const API = (process.env.COLDSTART_API || "").replace(/\/$/, "");
+export const JOB_ID = process.env.JOB_ID || "";
+export const RUN_ID = process.env.GITHUB_RUN_ID || process.env.RUN_ID || "";
+export const RUN_ATTEMPT = process.env.GITHUB_RUN_ATTEMPT || process.env.RUN_ATTEMPT || "1";
+export const MAX_STEPS = 6;
+export const MAX_STEP_SECONDS = 120;
+export const LOG_TAIL = 16 * 1024;
+
+export const log = (...a) => console.log("[coldstart]", ...a);
+
+export function readJson(path, fallback = null) {
+  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return fallback; }
+}
+
+export function tail(s, n = LOG_TAIL) {
+  const b = Buffer.from(s, "utf8");
+  return b.length <= n ? s : b.subarray(b.length - n).toString("utf8");
+}
+
+/** GitHub Actions OIDC token for audience "coldstart" (needs `id-token: write`). */
+async function oidcToken() {
+  const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  const tok = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  if (!url || !tok) throw new Error("OIDC not available");
+  const r = await fetch(`${url}&audience=coldstart`, { headers: { authorization: `Bearer ${tok}` } });
+  if (!r.ok) throw new Error(`OIDC token request ${r.status}`);
+  return (await r.json()).value;
+}
+
+let token = null, tokenAt = 0;
+/** Progress callback: live hints only, never final. Failures are logged, not fatal. */
+export async function progress(seq, body) {
+  if (!API || !JOB_ID) return;
+  try {
+    if (!token || Date.now() - tokenAt > 4 * 60 * 1000) { token = await oidcToken(); tokenAt = Date.now(); }
+    const r = await fetch(`${API}/api/internal/jobs/${JOB_ID}/progress`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...body, seq, run_id: RUN_ID, run_attempt: RUN_ATTEMPT }),
+      signal: AbortSignal.timeout(15000),
+    });
+    log(`progress seq=${seq} event=${body.event} -> ${r.status}`);
+  } catch (e) {
+    log(`progress seq=${seq} failed: ${e.message}`);
+  }
+}
+
+/** Validate and normalise extracted steps (PLAN 1.8). Returns {steps, rejected}. */
+export function validateSteps(input) {
+  const out = [], rejected = [];
+  const list = Array.isArray(input) ? input : [];
+  for (const s of list) {
+    if (out.length >= MAX_STEPS) { rejected.push("more than 6 steps"); break; }
+    if (!s || typeof s.command !== "string" || !s.command.trim()) { rejected.push("empty command"); continue; }
+    const command = s.command.trim().slice(0, 1000);
+    if (/^\s*git\s+clone\b/.test(command)) { rejected.push(`skipped clone: ${command}`); continue; }
+    let cwd = typeof s.cwd === "string" && s.cwd.trim() ? s.cwd.trim() : ".";
+    cwd = cwd.replace(/^\.\/+/, "") || ".";
+    if (cwd.startsWith("/") || cwd.split("/").includes("..") || /[\0\n]/.test(cwd)) { rejected.push(`cwd escapes workspace: ${cwd}`); continue; }
+    const kind = s.kind === "server" ? "server" : "command";
+    let ready_url = null;
+    if (kind === "server") {
+      ready_url = typeof s.ready_url === "string" ? s.ready_url : "";
+      if (!/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}(\/[^\s]*)?$/.test(ready_url)) {
+        rejected.push(`server ready_url not loopback: ${ready_url}`); continue;
+      }
+    }
+    const t = Number.isFinite(s.timeout_seconds) ? Math.round(s.timeout_seconds) : MAX_STEP_SECONDS;
+    out.push({
+      title: String(s.title || command).slice(0, 120),
+      command, cwd, kind, ready_url,
+      timeout_seconds: Math.min(Math.max(t, 10), MAX_STEP_SECONDS),
+      capture_screenshot: kind === "server",
+    });
+    if (kind === "server") break; // a server step must be last
+  }
+  return { steps: out, rejected };
+}

@@ -28,7 +28,7 @@ export function startedCold(status: string): "yes" | "no" | "incomplete" | null 
 
 
 export const JPEG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
-const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : null);
+export const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : null);
 const int = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
 
 /** Final steps come from the untrusted execute job via the publisher: keep allowlisted, typed fields only. */

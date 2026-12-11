@@ -1,0 +1,135 @@
+# ColdStart run: three trust-separated jobs (PLAN 1.2).
+#   extract  - trusted, has LLM secrets, never runs target code
+#   execute  - runs the target repo's README steps as an unprivileged user, NO secrets
+#   publish  - trusted, has the HMAC secret, never executes artifact contents
+name: coldstart-run
+run-name: ColdStart ${{ inputs.job_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: ColdStart job id
+        required: true
+        type: string
+      repo_url:
+        description: Public GitHub repository URL
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coldstart-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+env:
+  JOB_ID: ${{ inputs.job_id }}
+  REPO_URL: ${{ inputs.repo_url }}
+  COLDSTART_API: ${{ vars.COLDSTART_API }}
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      step_count: ${{ steps.plan.outputs.step_count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: runner
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: plan
+        name: Resolve SHA, read README, extract steps
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          PRUNE_API_KEY: ${{ secrets.PRUNE_API_KEY }}
+          PRUNE_MODEL: ${{ vars.PRUNE_MODEL }}
+          FEATHERLESS_API_KEY: ${{ secrets.FEATHERLESS_API_KEY }}
+          FEATHERLESS_MODEL: ${{ vars.FEATHERLESS_MODEL }}
+        run: node runner/extract.mjs plan.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan
+          path: plan.json
+          retention-days: 7
+
+  execute:
+    needs: extract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: runner
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: plan
+      - name: Prepare isolated user and screenshot tool (before any target code)
+        run: |
+          sudo useradd --create-home --shell /bin/bash coldstart
+          sudo chmod 700 /home/runner || true
+          mkdir -p "$RUNNER_TEMP/cs-result" && chmod 700 "$RUNNER_TEMP/cs-result"
+          cd bundle/runner && npm install --no-save --no-audit --no-fund playwright-core@1.49.1 >/dev/null
+          which google-chrome
+      - name: Run README steps on the clean runner
+        # No secrets in this job. The runner process only gets the OIDC request
+        # variables (for progress callbacks); target commands run as `coldstart`
+        # with a cleared environment and cannot read them.
+        run: node bundle/runner/execute.mjs plan/plan.json "$RUNNER_TEMP/cs-result/result.json"
+      - name: Kill leftover target processes
+        if: always()
+        run: sudo pkill -KILL -u coldstart || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result
+          path: ${{ runner.temp }}/cs-result/result.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: [extract, execute]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: runner
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: plan
+          path: plan
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: result
+          path: result
+      - name: Validate and send signed final result
+        env:
+          CALLBACK_HMAC_SECRET: ${{ secrets.CALLBACK_HMAC_SECRET }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          EXTRACT_RESULT: ${{ needs.extract.result }}
+          EXECUTE_RESULT: ${{ needs.execute.result }}
+        run: node runner/publish.mjs plan/plan.json result/result.json

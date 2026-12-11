@@ -3,7 +3,7 @@
 // validates, enqueues (workflow_dispatch), verifies callbacks and serves state.
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
-import { JPEG_RE, sanitizeSteps } from "./validate";
+import { JPEG_RE, sanitizeSteps, str } from "./validate";
 
 export { Store };
 
@@ -222,6 +222,16 @@ async function progress(req: Request, env: Env, id: string) {
   if (!(await runBound(env, id, live.run_id, String(claims.run_id))))
     return json({ error: "run is not bound to this job" }, 403);
   ev.run_url = `https://github.com/${env.RUNNER_REPO}/actions/runs/${claims.run_id}`;
+  if (ev.event === "running") {
+    // Keep only typed plan fields; the step list is rendered on a public page.
+    if (!/^[0-9a-f]{40}$/.test(String(ev.source_sha))) return json({ error: "bad source_sha" }, 400);
+    const x = ev.extraction ?? {};
+    ev.extraction = { provider: str(x.provider, 60), model: str(x.model, 120),
+      receipt_signature: str(x.receipt_signature, 600), routed_model: str(x.routed_model, 120) };
+    ev.commit_date = str(ev.commit_date, 40);
+    ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url }) =>
+      ({ title, command, cwd, kind, ready_url }));
+  }
   const res: any = await store(env).progress(id, ev);
   if (res.snapshot && res.payload) await kvPut(env, res.payload);
   return json({ ok: res.code === 200, duplicate: !!res.duplicate, error: res.error }, res.code);

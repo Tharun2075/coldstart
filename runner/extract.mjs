@@ -1,0 +1,214 @@
+// Job 1 (trusted): resolve the exact SHA, read the README at that SHA, turn the
+// quickstart into at most 6 validated steps. Never clones or runs target code.
+// Provider chain (PLAN 1.8): PRUNE -> Featherless -> Claude -> rule-based -> no_quickstart.
+import { writeFileSync, appendFileSync } from "node:fs";
+import { JOB_ID, log, progress, validateSteps } from "./lib.mjs";
+
+const out = process.argv[2] || "plan.json";
+const REPO_URL = process.env.REPO_URL || "";
+const GH = "https://api.github.com";
+
+const ghHeaders = (accept = "application/vnd.github+json") => ({
+  accept, "user-agent": "coldstart-runner", "x-github-api-version": "2022-11-28",
+  ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
+});
+
+const SYSTEM = `You turn a README's quickstart into shell steps that a fresh Ubuntu machine (Node 20+, Python 3, git; repository already cloned, current directory = repository root) should run to start the project.
+Return ONLY a JSON object: {"steps":[{"title":"...","command":"...","cwd":".","timeout_seconds":120,"kind":"command|server","ready_url":"http://127.0.0.1:PORT/"}]}
+Rules:
+- Copy commands VERBATIM from the README, in README order. NEVER add a command that is not written in the README, even if the project obviously needs it (if the README skips an install step, do NOT add one: we are testing the README as written).
+- Skip "git clone" and "cd <repo>" (already done). Skip steps needing accounts, API keys, Docker, databases or GUIs.
+- At most 6 steps. cwd is relative to the repository root.
+- A command that keeps running (a dev server, "npm run dev", "npm start", "python -m http.server", "flask run"...) is kind "server", must be the LAST step, and needs ready_url: the loopback URL where it serves (use the port the README or tool implies, e.g. Vite 5173, Next/CRA 3000).
+- If the README has no runnable quickstart, return {"steps":[]}.`;
+
+function firstJsonObject(text) {
+  const s = text.indexOf("{");
+  if (s < 0) throw new Error("no JSON object");
+  let depth = 0, inStr = false, esc = false;
+  for (let i = s; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return JSON.parse(text.slice(s, i + 1));
+  }
+  throw new Error("unterminated JSON");
+}
+
+/** Keep install/quickstart sections; about 6K tokens max. */
+export function truncateReadme(md) {
+  const lines = md.split("\n");
+  const keep = [];
+  let on = false, level = 0;
+  const RELEVANT = /(install|quick ?start|getting started|setup|set up|usage|development|develop|run|running|build|local)/i;
+  for (const line of lines) {
+    const h = /^(#{1,6})\s+(.*)/.exec(line);
+    if (h) {
+      if (RELEVANT.test(h[2])) { on = true; level = h[1].length; }
+      else if (on && h[1].length <= level) on = false;
+    }
+    if (on) keep.push(line);
+  }
+  const text = keep.length > 3 ? keep.join("\n") : md;
+  return text.slice(0, 24000);
+}
+
+async function openAiCompat(name, base, key, model) {
+  const r = await fetch(`${base}/chat/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({ model, temperature: 0, max_tokens: 1500,
+      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: CONTEXT }] }),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!r.ok) throw new Error(`${name} HTTP ${r.status}`);
+  const b = await r.json();
+  const text = b.choices?.[0]?.message?.content ?? "";
+  const meta = b.prune_metadata ?? {};
+  return { json: firstJsonObject(text), model: b.model || model,
+           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? null };
+}
+
+async function claude() {
+  const model = process.env.CLAUDE_MODEL || "claude-haiku-4-5";
+  const r = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY,
+               "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({ model, max_tokens: 1500, temperature: 0, system: SYSTEM,
+      messages: [{ role: "user", content: CONTEXT }] }),
+    signal: AbortSignal.timeout(60000),
+  });
+  if (!r.ok) throw new Error(`claude HTTP ${r.status}`);
+  const b = await r.json();
+  const text = (b.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("");
+  return { json: firstJsonObject(text), model: b.model || model };
+}
+
+const SERVER_RE = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview)\b|^\s*(npx\s+)?(vite|next\s+dev|serve)\b|http\.server|flask\s+run|uvicorn\b|manage\.py\s+runserver|streamlit\s+run|gunicorn\b/;
+
+export function guessPort(readme, cmd) {
+  const flag = /(?:--port[ =]|-p\s+)(\d{2,5})/.exec(cmd);
+  if (flag) return flag[1];
+  if (/http\.server/.test(cmd)) return /http\.server\s+(\d{2,5})/.exec(cmd)?.[1] || "8000";
+  if (/flask/.test(cmd)) return "5000";
+  if (/uvicorn|runserver/.test(cmd)) return "8000";
+  if (/streamlit/.test(cmd)) return "8501";
+  const m = /(?:localhost|127\.0\.0\.1):(\d{2,5})/.exec(readme);
+  if (m) return m[1];
+  if (/vite/i.test(readme) || /vite/.test(cmd)) return "5173";
+  return "3000";
+}
+
+/** Rule-based extractor: fenced shell blocks under quickstart-like headings. */
+export function ruleBased(md, repoName) {
+  const steps = [];
+  let heading = "", inFence = false, fenceLang = "", relevant = false;
+  const RELEVANT = /(install|quick ?start|getting started|setup|set up|usage|development|run|build)/i;
+  for (const line of md.split("\n")) {
+    const f = /^\s*(```|~~~)\s*([\w-]*)/.exec(line);
+    if (f) {
+      if (!inFence) { inFence = true; fenceLang = f[2].toLowerCase(); relevant = RELEVANT.test(heading); }
+      else inFence = false;
+      continue;
+    }
+    if (!inFence) { const h = /^#{1,6}\s+(.*)/.exec(line); if (h) heading = h[1]; continue; }
+    if (!relevant || !["", "sh", "bash", "shell", "console", "zsh", "shell-session"].includes(fenceLang)) continue;
+    let cmd = line.trim().replace(/^\$\s+/, "").replace(/^>\s+/, "");
+    if (!cmd || cmd.startsWith("#")) continue;
+    if (/^git\s+clone\b/.test(cmd)) continue;
+    if (new RegExp(`^cd\\s+${repoName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?$`, "i").test(cmd)) continue;
+    steps.push({ title: cmd, command: cmd, cwd: ".", timeout_seconds: 120, kind: "command" });
+    if (steps.length >= 6) break;
+  }
+  return steps;
+}
+
+/** A long-running command must be a server step, else it would just time out. */
+function markServers(steps, readme) {
+  return steps.map((s) => {
+    if (s.kind !== "server" && SERVER_RE.test(s.command))
+      return { ...s, kind: "server", ready_url: `http://127.0.0.1:${guessPort(readme, s.command)}/` };
+    if (s.kind === "server" && !s.ready_url) return { ...s, ready_url: `http://127.0.0.1:${guessPort(readme, s.command)}/` };
+    return s;
+  });
+}
+
+let CONTEXT = "";
+
+const norm = (x) => x.replace(/\s+/g, " ").trim();
+/** Evidence rule: a model may only pick commands that literally appear in the README; no hidden repairs. */
+export function onlyFromReadme(steps, readme, rejected) {
+  const hay = norm(readme);
+  return (Array.isArray(steps) ? steps : []).filter((s) => {
+    const ok = typeof s?.command === "string" && hay.includes(norm(s.command));
+    if (!ok) rejected.push(`not in README, dropped: ${String(s?.command).slice(0, 200)}`);
+    return ok;
+  });
+}
+
+async function main() {
+  const plan = { job_id: JOB_ID, repo_url: REPO_URL, owner: null, name: null, sha: null, commit_date: null,
+    readme_url: null, extraction: { provider: null, model: null, attempts: [] }, steps: [], rejected: [], error: null };
+  const m = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(REPO_URL);
+  try {
+    if (!m) throw new Error("bad repo_url");
+    [plan.owner, plan.name] = [m[1], m[2]];
+    const repo = await (await fetch(`${GH}/repos/${m[1]}/${m[2]}`, { headers: ghHeaders() })).json();
+    if (!repo.default_branch || repo.private) throw new Error("repository not found or not public");
+    const c = await fetch(`${GH}/repos/${m[1]}/${m[2]}/commits/${encodeURIComponent(repo.default_branch)}`, { headers: ghHeaders() });
+    if (!c.ok) throw new Error(`cannot resolve HEAD (${c.status})`);
+    const cj = await c.json();
+    plan.sha = cj.sha;
+    plan.commit_date = cj.commit?.committer?.date ?? null;
+    const rr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/readme?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
+    if (rr.status === 404) throw new Error("no README found at this commit");
+    if (!rr.ok) throw new Error(`README fetch ${rr.status}`);
+    const readme = await rr.text();
+    plan.readme_url = `https://github.com/${m[1]}/${m[2]}/blob/${plan.sha}/README.md`;
+    CONTEXT = `Repository: ${m[1]}/${m[2]}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`;
+
+    const chain = [];
+    if (process.env.PRUNE_API_KEY) chain.push(["prune", () => openAiCompat("prune", "https://api.withprune.com/v1", process.env.PRUNE_API_KEY, process.env.PRUNE_MODEL || "auto")]);
+    if (process.env.FEATHERLESS_API_KEY && process.env.FEATHERLESS_MODEL) chain.push(["featherless", () => openAiCompat("featherless", "https://api.featherless.ai/v1", process.env.FEATHERLESS_API_KEY, process.env.FEATHERLESS_MODEL)]);
+    if (process.env.ANTHROPIC_API_KEY) chain.push(["claude", claude]);
+    for (const [name, fn] of chain) {
+      try {
+        const r = await fn();
+        const v = validateSteps(markServers(onlyFromReadme(r.json?.steps ?? [], readme, plan.rejected), readme));
+        plan.extraction = { ...plan.extraction, provider: name, model: r.model,
+          ...(r.receipt_signature ? { receipt_signature: r.receipt_signature } : {}),
+          ...(r.routed_model ? { routed_model: r.routed_model } : {}) };
+        plan.extraction.attempts.push({ provider: name, outcome: "ok" });
+        plan.steps = v.steps; plan.rejected.push(...v.rejected);
+        break;
+      } catch (e) {
+        plan.extraction.attempts.push({ provider: name, outcome: String(e.message).slice(0, 200) });
+        log(`provider ${name} failed: ${e.message}`);
+      }
+    }
+    if (!plan.extraction.provider) {
+      const v = validateSteps(markServers(ruleBased(readme, m[2]), readme));
+      plan.extraction.provider = "rule-based extractor";
+      plan.extraction.model = null;
+      plan.extraction.attempts.push({ provider: "rule-based", outcome: v.steps.length ? "ok" : "no fenced commands" });
+      plan.steps = v.steps; plan.rejected = v.rejected;
+    }
+  } catch (e) {
+    plan.error = String(e.message);
+    log("extract error:", plan.error);
+  }
+  writeFileSync(out, JSON.stringify(plan, null, 2));
+  log(`steps: ${plan.steps.length} via ${plan.extraction.provider} ${plan.extraction.model ?? ""}`);
+  for (const s of plan.steps) log(`  [${s.kind}] ${s.command}`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `step_count=${plan.steps.length}\n`);
+  if (plan.sha) {
+    await progress(1, { event: "running", source_sha: plan.sha, commit_date: plan.commit_date,
+      extraction: { provider: plan.extraction.provider, model: plan.extraction.model,
+        receipt_signature: plan.extraction.receipt_signature ?? null, routed_model: plan.extraction.routed_model ?? null },
+      steps: plan.steps.map(({ title, command, cwd, kind, ready_url }) => ({ title, command, cwd, kind, ready_url })) });
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) await main();
