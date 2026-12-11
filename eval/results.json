@@ -1,5 +1,7 @@
 {
  "tag": "2026-12-11T20:46:59.065Z",
+ "labels": "labels.json",
+ "runs_file": "runs.jsonl",
  "model": "gemini-3.5-flash-lite",
  "cases": 24,
  "arms": {
@@ -80,6 +82,9 @@
    "cost_with_prune_usd_incl_draft": 0.004932,
    "p50_ms_draft_plus_coverage_run1": 3129,
    "p50_ms_draft_plus_coverage_run2": 551
+  },
+  "prune_coverage_v2": {
+   "ran": false
   }
  },
  "per_case": [

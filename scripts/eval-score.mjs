@@ -4,11 +4,10 @@ import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { EVAL, loadLabels, cleanCmd } from "./eval-lib.mjs";
 
-const labels = loadLabels();
-const all = readFileSync(join(EVAL, "runs.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-const tag = existsSync(join(EVAL, "last-run.txt")) ? readFileSync(join(EVAL, "last-run.txt"), "utf8").trim() : all.at(-1)?.tag;
-const runs = all.filter((r) => r.tag === tag);
-const ARMS = ["rules", "prune_one_pass", "prune_coverage"];
+// Three scored sets: the 24 (runs.jsonl), the 8 held-out (runs-holdout.jsonl, labels-holdout.json) and the
+// coverage-only rerun of v1 and v2 on the recorded drafts of the 24 (runs-rerun.jsonl).
+const ARMS = ["rules", "prune_one_pass", "prune_coverage", "prune_coverage_v2"];
+const COV = (arm) => arm.startsWith("prune_coverage");
 
 const parts = (list) => list.flatMap((c) => String(c).split(/\s*&&\s*/)).map(cleanCmd).filter(Boolean);
 const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
@@ -25,7 +24,14 @@ function judge(c, rec) {
   return { exact, found, required: req.length, abstained: plan.length === 0, extra: core.filter((p) => !req.includes(p)) };
 }
 
-const results = { tag, model: runs.find((r) => r.model)?.model ?? null, cases: labels.cases.length, arms: {}, per_case: [] };
+function score(labelsFile, runsFile, outJson) {
+const labels = loadLabels(labelsFile);
+if (!existsSync(join(EVAL, runsFile))) return null;
+const all = readFileSync(join(EVAL, runsFile), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const lastFile = join(EVAL, `last-${runsFile.replace(/s?\.jsonl$/, "")}.txt`);
+const tag = existsSync(lastFile) ? readFileSync(lastFile, "utf8").trim() : all.at(-1)?.tag;
+const runs = all.filter((r) => r.tag === tag);
+const results = { tag, labels: labelsFile, runs_file: runsFile, model: runs.find((r) => r.model)?.model ?? null, cases: labels.cases.length, arms: {}, per_case: [] };
 for (const arm of ARMS) {
   const recs = runs.filter((r) => r.arm === arm);
   if (!recs.length) { results.arms[arm] = { ran: false }; continue; }
@@ -36,7 +42,7 @@ for (const arm of ARMS) {
     const rec = r1.get(c.id);
     if (!rec) continue;
     scored++;
-    if (rec.error && arm !== "prune_coverage") errors++;
+    if (rec.error && !COV(arm)) errors++;
     const j = judge(c, rec);
     if (j.exact) exact++;
     if (c.expected === "plan") { found += j.found; required += j.required; if (j.abstained) overAbs++; }
@@ -61,11 +67,12 @@ for (const arm of ARMS) {
     cost_without_prune_usd: arm === "rules" ? 0 : sum(calls.map((r) => r.cost_without_prune_usd)),
   };
 }
-// The coverage arm's real cost and latency include its draft call (= the one-pass call of the same run).
-const one = runs.filter((r) => r.arm === "prune_one_pass" && r.http_status), cov = results.arms.prune_coverage;
-if (cov?.ran) {
-  cov.cost_with_prune_usd_incl_draft = sum([cov.cost_with_prune_usd, results.arms.prune_one_pass.cost_with_prune_usd]);
-  const tot = (n) => runs.filter((r) => r.arm === "prune_coverage" && r.run === n).map((r) => (r.draft_latency_ms ?? 0) + (r.latency_ms ?? 0));
+// A coverage arm's real cost and latency include its draft call (= the one-pass call of the same run).
+for (const ca of ["prune_coverage", "prune_coverage_v2"]) {
+  const cov = results.arms[ca];
+  if (!cov?.ran) continue;
+  if (results.arms.prune_one_pass?.ran) cov.cost_with_prune_usd_incl_draft = sum([cov.cost_with_prune_usd, results.arms.prune_one_pass.cost_with_prune_usd]);
+  const tot = (n) => runs.filter((r) => r.arm === ca && r.run === n && r.draft_latency_ms != null).map((r) => r.draft_latency_ms + (r.latency_ms ?? 0));
   cov.p50_ms_draft_plus_coverage_run1 = p50(tot(1)); cov.p50_ms_draft_plus_coverage_run2 = p50(tot(2));
 }
 for (const c of labels.cases) {
@@ -82,26 +89,59 @@ for (const c of labels.cases) {
   if (r1 && r2) row.one_pass_same_plan_run2 = JSON.stringify(r1.plan) === JSON.stringify(r2.plan);
   results.per_case.push(row);
 }
-writeFileSync(join(EVAL, "results.json"), JSON.stringify(results, null, 1) + "\n");
+writeFileSync(join(EVAL, outJson), JSON.stringify(results, null, 1) + "\n");
+return results;
+}
 
-const A = results.arms, f = (v) => (v === null || v === undefined ? "n/a" : v);
-const name = { rules: "Rules only", prune_one_pass: "Prune one-pass", prune_coverage: "Prune draft + coverage" };
-let md = `# Extraction benchmark results\n\nRun ${tag}. Model ${results.model} through Prune (https://api.withprune.com/v1). ${labels.cases.length} labelled READMEs (12 plan, 12 abstain); labels and rule in eval/README.md. Accuracy is scored on run 1; run 2 repeats the identical request to measure Prune's cache.\n\n`;
-md += `| Arm | Exact plans | Required-step recall (plan cases) | Correct abstentions | False README-blame risk | Over-abstentions | p50 latency miss | p50 latency hit | Reported cost (USD) | Receipts |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n`;
-for (const arm of ARMS) {
+const f = (v) => (v === null || v === undefined ? "n/a" : v);
+const name = { rules: "Rules only", prune_one_pass: "Prune one-pass", prune_coverage: "Prune draft + coverage v1", prune_coverage_v2: "Prune draft + coverage v2" };
+function table(results, arms) {
+const A = results.arms;
+let md = `| Arm | Exact plans | Required-step recall (plan cases) | Correct abstentions | False README-blame risk | Over-abstentions | p50 latency miss | p50 latency hit | Reported cost (USD) | Receipts |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n`;
+for (const arm of arms) {
   const a = A[arm];
   if (!a?.ran) { md += `| ${name[arm]} | did not run | | | | | | | | |\n`; continue; }
-  const cost = arm === "rules" ? "0 (no call)" : arm === "prune_coverage" ? `${a.cost_with_prune_usd} (+draft = ${a.cost_with_prune_usd_incl_draft})` : `${a.cost_with_prune_usd}`;
+  const cost = arm === "rules" ? "0 (no call)" : COV(arm) && a.cost_with_prune_usd_incl_draft != null ? `${a.cost_with_prune_usd} (+draft = ${a.cost_with_prune_usd_incl_draft})` : `${a.cost_with_prune_usd}`;
   md += `| ${name[arm]} | ${a.exact_plans}/${a.scored} (${a.exact_rate}%) | ${a.required_step_recall}% (${a.recall_counts}) | ${a.correct_abstentions} | ${a.false_readme_blame_risk} | ${a.over_abstentions} | ${arm === "rules" ? `${f(a.p50_ms_all_calls)} ms (local)` : `${f(a.p50_ms_miss)} ms (n=${a.cache_misses})`} | ${arm === "rules" ? "n/a" : `${f(a.p50_ms_hit)} ms (n=${a.cache_hits})`} | ${cost} | ${arm === "rules" ? "n/a" : `${a.receipts}/${a.calls}`} |\n`;
 }
+return md;
+}
+const cell = (x) => (x ? `${x.verdict}${x.exact ? " ✓" : " ✗"}${x.recall ? ` ${x.recall}` : ""}` : "n/a");
+const reason = (x) => String(x?.reasons?.[0] ?? "").replace(/\|/g, "/").slice(0, 110);
+
+const results = score("labels.json", "runs.jsonl", "results.json");
+const A = results.arms, cov = A.prune_coverage, tag = results.tag, labels = loadLabels();
+let md = `# Extraction benchmark results\n\nRun ${tag}. Model ${results.model} through Prune (https://api.withprune.com/v1). ${labels.cases.length} labelled READMEs (12 plan, 12 abstain); labels and rule in eval/README.md. Accuracy is scored on run 1; run 2 repeats the identical request to measure Prune's cache. This first run used coverage prompt v1 only; v2 is compared below.\n\n`;
+md += table(results, ["rules", "prune_one_pass", "prune_coverage"]);
 if (cov?.ran) md += `\nCoverage arm end to end (draft + coverage call), p50: run 1 ${cov.p50_ms_draft_plus_coverage_run1} ms, run 2 ${cov.p50_ms_draft_plus_coverage_run2} ms.\n`;
 const o = A.prune_one_pass;
 md += `\nCache hits: one-pass run 1 ${f(o?.hits_run1)}/${f(o?.calls_run1)}, run 2 ${f(o?.hits_run2)}/${f(o?.calls_run2)}; coverage run 1 ${f(cov?.hits_run1)}/${f(cov?.calls_run1)}, run 2 ${f(cov?.hits_run2)}/${f(cov?.calls_run2)} (a coverage call is skipped when the draft is empty). Reported cost without Prune: one-pass ${f(A.prune_one_pass?.cost_without_prune_usd)}, coverage ${f(cov?.cost_without_prune_usd)}.\n`;
-md += `\n## Per case (run 1)\n\n| id | repo | category | label | rules | one-pass | + coverage | coverage reason (first) |\n|---|---|---|---|---|---|---|---|\n`;
-const cell = (x) => (x ? `${x.verdict}${x.exact ? " ✓" : " ✗"}${x.recall ? ` ${x.recall}` : ""}` : "n/a");
+md += `\n## Per case (run 1)\n\n| id | repo | category | label | rules | one-pass | + coverage v1 | coverage reason (first) |\n|---|---|---|---|---|---|---|---|\n`;
 for (const r of results.per_case)
-  md += `| ${r.id} | ${r.repo} | ${r.category} | ${r.expected} | ${cell(r.rules)} | ${cell(r.prune_one_pass)} | ${cell(r.prune_coverage)} | ${String(r.prune_coverage?.reasons?.[0] ?? "").replace(/\|/g, "/").slice(0, 110)} |\n`;
+  md += `| ${r.id} | ${r.repo} | ${r.category} | ${r.expected} | ${cell(r.rules)} | ${cell(r.prune_one_pass)} | ${cell(r.prune_coverage)} | ${reason(r.prune_coverage)} |\n`;
 md += `\n✓ = exact (plan cases: required commands in order, optional steps allowed; abstain cases: no plan). Raw calls: eval/runs.jsonl. Scores: eval/results.json.\n`;
+
+// Coverage v1 vs v2 on the 24: coverage calls only, on the drafts recorded in the run above (same drafts for both prompts).
+const rr = score("labels.json", "runs-rerun.jsonl", "results-rerun.json");
+if (rr) {
+  md += `\n## Coverage prompt v1 vs v2 on the 24 (rerun ${rr.tag})\n\nOnly the coverage call is rerun, for both prompts, on the run-1/run-2 drafts recorded above, so both prompts judge identical plans. The v1 numbers here can differ slightly from the first table because the model is not deterministic on a cache miss.\n\n`;
+  md += table(rr, ["prune_coverage", "prune_coverage_v2"]);
+  md += `\n| id | repo | label | v1 | v2 | v2 reason (first) |\n|---|---|---|---|---|---|\n`;
+  for (const r of rr.per_case) if (JSON.stringify(r.prune_coverage?.verdict) !== JSON.stringify(r.prune_coverage_v2?.verdict) || !r.prune_coverage_v2?.exact)
+    md += `| ${r.id} | ${r.repo} | ${r.expected} | ${cell(r.prune_coverage)} | ${cell(r.prune_coverage_v2)} | ${reason(r.prune_coverage_v2)} |\n`;
+  md += `\nRows listed: cases where v1 and v2 differ or v2 is not exact. Raw calls: eval/runs-rerun.jsonl. Scores: eval/results-rerun.json.\n`;
+}
+// Held-out: 8 new READMEs labelled and committed before v2 ever ran on them.
+const ho = score("labels-holdout.json", "runs-holdout.jsonl", "results-holdout.json");
+if (ho) {
+  const hl = loadLabels("labels-holdout.json"), np = hl.cases.filter((c) => c.expected === "plan").length;
+  md += `\n## Held-out set (${hl.cases.length} READMEs, run ${ho.tag})\n\nLabels in eval/labels-holdout.json were committed before any v2 call on them; none of the 8 is in the 24. ${np} plan, ${hl.cases.length - np} abstain. Full draft + coverage, both prompts, 2 runs.\n\n`;
+  md += table(ho, ARMS);
+  md += `\n| id | repo | category | label | rules | one-pass | + v1 | + v2 | v2 reason (first) |\n|---|---|---|---|---|---|---|---|---|\n`;
+  for (const r of ho.per_case)
+    md += `| ${r.id} | ${r.repo} | ${r.category} | ${r.expected} | ${cell(r.rules)} | ${cell(r.prune_one_pass)} | ${cell(r.prune_coverage)} | ${cell(r.prune_coverage_v2)} | ${reason(r.prune_coverage_v2)} |\n`;
+  md += `\nRaw calls: eval/runs-holdout.jsonl. Scores: eval/results-holdout.json.\n`;
+}
 if (existsSync(join(EVAL, "NOTES.md"))) md += "\n" + readFileSync(join(EVAL, "NOTES.md"), "utf8");
 writeFileSync(join(EVAL, "RESULTS.md"), md);
 console.log(md.split("\n## Per case")[0]);

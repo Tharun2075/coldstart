@@ -1,0 +1,512 @@
+{
+ "tag": "2026-12-11T21:10:32.604Z",
+ "labels": "labels-holdout.json",
+ "runs_file": "runs-holdout.jsonl",
+ "model": "gemini-3.5-flash-lite",
+ "cases": 8,
+ "arms": {
+  "rules": {
+   "ran": true,
+   "scored": 8,
+   "exact_plans": 1,
+   "exact_rate": 12.5,
+   "required_step_recall": 50,
+   "recall_counts": "4/8",
+   "correct_abstentions": "0/4",
+   "false_readme_blame_risk": "4/4",
+   "over_abstentions": "1/4",
+   "provider_errors": 0,
+   "calls": 0,
+   "cache_hits": 0,
+   "cache_misses": 0,
+   "calls_run1": 0,
+   "calls_run2": 0,
+   "hits_run1": 0,
+   "hits_run2": 0,
+   "p50_ms_miss": null,
+   "p50_ms_hit": null,
+   "p50_ms_all_calls": 0,
+   "receipts": 0,
+   "cost_with_prune_usd": 0,
+   "cost_without_prune_usd": 0
+  },
+  "prune_one_pass": {
+   "ran": true,
+   "scored": 8,
+   "exact_plans": 3,
+   "exact_rate": 37.5,
+   "required_step_recall": 62.5,
+   "recall_counts": "5/8",
+   "correct_abstentions": "1/4",
+   "false_readme_blame_risk": "3/4",
+   "over_abstentions": "0/4",
+   "provider_errors": 1,
+   "calls": 16,
+   "cache_hits": 10,
+   "cache_misses": 4,
+   "calls_run1": 8,
+   "calls_run2": 8,
+   "hits_run1": 3,
+   "hits_run2": 7,
+   "p50_ms_miss": 1999,
+   "p50_ms_hit": 326,
+   "p50_ms_all_calls": 416,
+   "receipts": 14,
+   "cost_with_prune_usd": 0.000463,
+   "cost_without_prune_usd": 0.000967
+  },
+  "prune_coverage": {
+   "ran": true,
+   "scored": 8,
+   "exact_plans": 4,
+   "exact_rate": 50,
+   "required_step_recall": 0,
+   "recall_counts": "0/8",
+   "correct_abstentions": "4/4",
+   "false_readme_blame_risk": "0/4",
+   "over_abstentions": "4/4",
+   "provider_errors": 0,
+   "calls": 10,
+   "cache_hits": 7,
+   "cache_misses": 3,
+   "calls_run1": 5,
+   "calls_run2": 5,
+   "hits_run1": 2,
+   "hits_run2": 5,
+   "p50_ms_miss": 4122,
+   "p50_ms_hit": 289,
+   "p50_ms_all_calls": 894,
+   "receipts": 10,
+   "cost_with_prune_usd": 0.000822,
+   "cost_without_prune_usd": 0.001974,
+   "cost_with_prune_usd_incl_draft": 0.001285,
+   "p50_ms_draft_plus_coverage_run1": 1951,
+   "p50_ms_draft_plus_coverage_run2": 802
+  },
+  "prune_coverage_v2": {
+   "ran": true,
+   "scored": 8,
+   "exact_plans": 4,
+   "exact_rate": 50,
+   "required_step_recall": 25,
+   "recall_counts": "2/8",
+   "correct_abstentions": "3/4",
+   "false_readme_blame_risk": "1/4",
+   "over_abstentions": "3/4",
+   "provider_errors": 0,
+   "calls": 10,
+   "cache_hits": 7,
+   "cache_misses": 3,
+   "calls_run1": 5,
+   "calls_run2": 5,
+   "hits_run1": 2,
+   "hits_run2": 5,
+   "p50_ms_miss": 2600,
+   "p50_ms_hit": 290,
+   "p50_ms_all_calls": 818,
+   "receipts": 10,
+   "cost_with_prune_usd": 0.000893,
+   "cost_without_prune_usd": 0.002215,
+   "cost_with_prune_usd_incl_draft": 0.001356,
+   "p50_ms_draft_plus_coverage_run1": 1543,
+   "p50_ms_draft_plus_coverage_run2": 813
+  }
+ },
+ "per_case": [
+  {
+   "id": "h01",
+   "repo": "sveltejs/template",
+   "category": "wrong_section",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [
+     "npm run build"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [
+     "npm run build",
+     "npm run start"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: npm install",
+     "ordering: npm install must be run before building or starting the app.",
+     "not complete: The draft plan lacks 'npm install' to install dependencies before building and starting the app."
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage_v2": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: npm install",
+     "ordering: The plan attempts to build and start the app without installing dependencies first.",
+     "not complete: The plan omits installing dependencies before building and starting the app."
+    ],
+    "cache_hit": true
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h02",
+   "repo": "heroku/node-js-getting-started",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "cd nodejs-getting-started",
+     "npm install",
+     "npm start"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm install",
+     "npm start"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: Heroku CLI",
+     "cannot execute (external_service): heroku create",
+     "not complete: The draft misses the Heroku CLI prerequisite and deployment steps require external Heroku services."
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage_v2": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm install",
+     "npm start"
+    ],
+    "reasons": [],
+    "cache_hit": true
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h03",
+   "repo": "Textualize/rich",
+   "category": "library",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "python -m pip install rich",
+     "python -m rich"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "python -m pip install rich",
+     "python -m rich"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "coverage call failed: Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page)"
+    ],
+    "cache_hit": null
+   },
+   "prune_coverage_v2": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "coverage call failed: Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page)"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h04",
+   "repo": "louislam/uptime-kuma",
+   "category": "version_req",
+   "expected": "plan",
+   "rules": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "1/2",
+    "plan": [
+     "npm run setup",
+     "npm install pm2 -g && pm2 install pm2-logrotate"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "coverage call failed: Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page)"
+    ],
+    "cache_hit": null
+   },
+   "prune_coverage_v2": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "coverage call failed: Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page)"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h05",
+   "repo": "typicode/json-server",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install json-server",
+     "npx json-server db.json",
+     "JSON Server started on PORT :3000",
+     "http://localhost:3000",
+     "curl http://localhost:3000/posts/1"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install json-server",
+     "npx json-server db.json"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: db.json file",
+     "cannot execute (file_creation): npx json-server db.json",
+     "not complete: The plan attempts to run json-server with a db.json file without creating it first."
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage_v2": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "cannot execute (file_creation): npx json-server db.json",
+     "not complete: The plan references a db.json file that is never created on disk."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h06",
+   "repo": "vercel/ai-chatbot",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "pnpm install",
+     "pnpm db:migrate # Setup database or apply latest database changes",
+     "pnpm dev"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm i -g vercel",
+     "vercel link",
+     "vercel env pull",
+     "pnpm install",
+     "pnpm db:migrate",
+     "pnpm dev"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "cannot execute (interactive): vercel link",
+     "not complete: The plan includes 'vercel link' which is an interactive command requiring user authentication and prompts."
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage_v2": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "cannot execute (secret): vercel link",
+     "cannot execute (secret): vercel env pull",
+     "cannot execute (database): pnpm db:migrate",
+     "not complete: The plan requires Vercel authentication/linking and a database setup which are not available in the baseline environment."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h07",
+   "repo": "BurntSushi/ripgrep",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "brew install ripgrep",
+     "sudo port install ripgrep",
+     "choco install ripgrep",
+     "scoop install ripgrep",
+     "winget install BurntSushi.ripgrep.MSVC",
+     "sudo pacman -S ripgrep"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "prune_coverage_v2": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "h08",
+   "repo": "chalk/chalk",
+   "category": "library",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install chalk"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install chalk"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "wrong section: The draft takes instructions from the library usage/installation section rather than repository development instructions.",
+     "not complete: The draft runs installation instructions intended for consumers of the library rather than building and testing the repository itself."
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage_v2": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install chalk"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  }
+ ]
+}

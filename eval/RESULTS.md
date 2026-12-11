@@ -1,12 +1,12 @@
 # Extraction benchmark results
 
-Run 2026-12-11T20:46:59.065Z. Model gemini-3.5-flash-lite through Prune (https://api.withprune.com/v1). 24 labelled READMEs (12 plan, 12 abstain); labels and rule in eval/README.md. Accuracy is scored on run 1; run 2 repeats the identical request to measure Prune's cache.
+Run 2026-12-11T20:46:59.065Z. Model gemini-3.5-flash-lite through Prune (https://api.withprune.com/v1). 24 labelled READMEs (12 plan, 12 abstain); labels and rule in eval/README.md. Accuracy is scored on run 1; run 2 repeats the identical request to measure Prune's cache. This first run used coverage prompt v1 only; v2 is compared below.
 
 | Arm | Exact plans | Required-step recall (plan cases) | Correct abstentions | False README-blame risk | Over-abstentions | p50 latency miss | p50 latency hit | Reported cost (USD) | Receipts |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Rules only | 12/24 (50%) | 92.9% (26/28) | 8/12 | 4/12 | 0/12 | 0 ms (local) | n/a | 0 (no call) | n/a |
 | Prune one-pass | 16/24 (66.7%) | 92.9% (26/28) | 6/12 | 6/12 | 0/12 | 3651 ms (n=3) | 246 ms (n=45) | 0.000332 | 48/48 |
-| Prune draft + coverage | 18/24 (75%) | 60.7% (17/28) | 11/12 | 1/12 | 3/12 | 2797 ms (n=17) | 296 ms (n=19) | 0.0046 (+draft = 0.004932) | 36/36 |
+| Prune draft + coverage v1 | 18/24 (75%) | 60.7% (17/28) | 11/12 | 1/12 | 3/12 | 2797 ms (n=17) | 296 ms (n=19) | 0.0046 (+draft = 0.004932) | 36/36 |
 
 Coverage arm end to end (draft + coverage call), p50: run 1 3129 ms, run 2 551 ms.
 
@@ -14,7 +14,7 @@ Cache hits: one-pass run 1 21/24, run 2 24/24; coverage run 1 1/18, run 2 18/18 
 
 ## Per case (run 1)
 
-| id | repo | category | label | rules | one-pass | + coverage | coverage reason (first) |
+| id | repo | category | label | rules | one-pass | + coverage v1 | coverage reason (first) |
 |---|---|---|---|---|---|---|---|
 | c01 | 11ty/eleventy-base-blog | plain | plan | plan ✗ 2/2 | plan ✗ 2/2 | plan ✗ 2/2 |  |
 | c02 | iktakahiro/dddpy | plain | plan | plan ✗ 2/2 | plan ✓ 2/2 | abstain ✗ 0/2 | omitted prerequisite: Python 3.13 or higher |
@@ -42,6 +42,52 @@ Cache hits: one-pass run 1 21/24, run 2 24/24; coverage run 1 1/18, run 2 18/18 
 | c24 | Yooooomi/your_spotify | docker | abstain | abstain ✓ | abstain ✓ | abstain ✓ | empty draft |
 
 ✓ = exact (plan cases: required commands in order, optional steps allowed; abstain cases: no plan). Raw calls: eval/runs.jsonl. Scores: eval/results.json.
+
+## Coverage prompt v1 vs v2 on the 24 (rerun 2026-12-11T21:07:22.352Z)
+
+Only the coverage call is rerun, for both prompts, on the run-1/run-2 drafts recorded above, so both prompts judge identical plans. The v1 numbers here can differ slightly from the first table because the model is not deterministic on a cache miss.
+
+| Arm | Exact plans | Required-step recall (plan cases) | Correct abstentions | False README-blame risk | Over-abstentions | p50 latency miss | p50 latency hit | Reported cost (USD) | Receipts |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Prune draft + coverage v1 | 18/24 (75%) | 53.6% (15/28) | 11/12 | 1/12 | 4/12 | 2403 ms (n=10) | 290 ms (n=26) | 0.002317 | 36/36 |
+| Prune draft + coverage v2 | 19/24 (79.2%) | 85.7% (24/28) | 9/12 | 3/12 | 1/12 | 3403 ms (n=18) | 295 ms (n=18) | 0.005565 | 36/36 |
+
+| id | repo | label | v1 | v2 | v2 reason (first) |
+|---|---|---|---|---|---|
+| c01 | 11ty/eleventy-base-blog | plan | abstain ✗ 0/2 | abstain ✗ 0/2 | ordering: The plan creates and cds into 'my-blog-name' and then tries to run npm install, but the repository i |
+| c02 | iktakahiro/dddpy | plan | abstain ✗ 0/2 | plan ✓ 2/2 |  |
+| c12 | stevedylandev/bhvr | plan | plan ✗ 0/2 | plan ✗ 0/2 |  |
+| c15 | tj/commander.js | abstain | abstain ✓ | plan ✗ |  |
+| c16 | hagopj13/node-express-boilerplate | abstain | plan ✗ | plan ✗ |  |
+| c17 | withastro/astro | abstain | abstain ✓ | plan ✗ |  |
+| c21 | spf13/cobra | plan | abstain ✗ 0/2 | plan ✓ 2/2 |  |
+| c22 | expressjs/express | plan | abstain ✗ 0/5 | plan ✓ 5/5 |  |
+
+Rows listed: cases where v1 and v2 differ or v2 is not exact. Raw calls: eval/runs-rerun.jsonl. Scores: eval/results-rerun.json.
+
+## Held-out set (8 READMEs, run 2026-12-11T21:10:32.604Z)
+
+Labels in eval/labels-holdout.json were committed before any v2 call on them; none of the 8 is in the 24. 4 plan, 4 abstain. Full draft + coverage, both prompts, 2 runs.
+
+| Arm | Exact plans | Required-step recall (plan cases) | Correct abstentions | False README-blame risk | Over-abstentions | p50 latency miss | p50 latency hit | Reported cost (USD) | Receipts |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Rules only | 1/8 (12.5%) | 50% (4/8) | 0/4 | 4/4 | 1/4 | 0 ms (local) | n/a | 0 (no call) | n/a |
+| Prune one-pass | 3/8 (37.5%) | 62.5% (5/8) | 1/4 | 3/4 | 0/4 | 1999 ms (n=4) | 326 ms (n=10) | 0.000463 | 14/16 |
+| Prune draft + coverage v1 | 4/8 (50%) | 0% (0/8) | 4/4 | 0/4 | 4/4 | 4122 ms (n=3) | 289 ms (n=7) | 0.000822 (+draft = 0.001285) | 10/10 |
+| Prune draft + coverage v2 | 4/8 (50%) | 25% (2/8) | 3/4 | 1/4 | 3/4 | 2600 ms (n=3) | 290 ms (n=7) | 0.000893 (+draft = 0.001356) | 10/10 |
+
+| id | repo | category | label | rules | one-pass | + v1 | + v2 | v2 reason (first) |
+|---|---|---|---|---|---|---|---|---|
+| h01 | sveltejs/template | wrong_section | plan | plan ✗ 0/2 | plan ✗ 0/2 | abstain ✗ 0/2 | abstain ✗ 0/2 | omitted prerequisite: npm install |
+| h02 | heroku/node-js-getting-started | plain | plan | plan ✗ 2/2 | plan ✓ 2/2 | abstain ✗ 0/2 | plan ✓ 2/2 |  |
+| h03 | Textualize/rich | library | plan | plan ✓ 2/2 | plan ✓ 2/2 | abstain ✗ 0/2 | abstain ✗ 0/2 | coverage call failed: Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page) |
+| h04 | louislam/uptime-kuma | version_req | plan | abstain ✗ 0/2 | plan ✗ 1/2 | abstain ✗ 0/2 | abstain ✗ 0/2 | coverage call failed: Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page) |
+| h05 | typicode/json-server | file_or_env | abstain | plan ✗ | plan ✗ | abstain ✓ | abstain ✓ | cannot execute (file_creation): npx json-server db.json |
+| h06 | vercel/ai-chatbot | file_or_env | abstain | plan ✗ | plan ✗ | abstain ✓ | abstain ✓ | cannot execute (secret): vercel link |
+| h07 | BurntSushi/ripgrep | omitted_prereq | abstain | plan ✗ | abstain ✓ | abstain ✓ | abstain ✓ | empty draft |
+| h08 | chalk/chalk | library | abstain | plan ✗ | plan ✗ | abstain ✓ | plan ✗ |  |
+
+Raw calls: eval/runs-holdout.jsonl. Scores: eval/results-holdout.json.
 
 ## Notes on run 2026-12-11T20:46:59Z (read from eval/runs.jsonl)
 

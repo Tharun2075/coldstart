@@ -39,6 +39,12 @@ function recorder() {
     const text = await r.clone().text();
     rec.ms = Date.now() - t;
     try { rec.body = JSON.parse(text); } catch { rec.body = null; }
+    // Prune's edge firewall answers some READMEs with an HTML "Blocked" page (403): a per-request block, not a key
+    // problem. It is recorded as that call's error (the arm gets no plan from it) and the run goes on.
+    if (r.status === 403 && /<title>\s*Blocked\s*<\/title>/i.test(text))
+      throw new Error("Prune edge firewall blocked this request (HTTP 403, HTML 'Blocked' page)");
+    if (r.status === 401 || r.status === 403)
+      throw new Error(STOP = `Prune refused the key (HTTP ${r.status}); stopping so no arm is scored on auth failures. Body: ${text.replace(/\s+/g, " ").slice(0, 400)}`);
     if (r.status === 402 || (!r.ok && /billing|payment|upgrade|credit/i.test(text)))
       throw new Error(STOP = `Prune asked for billing (HTTP ${r.status}); stopping, zero-spend rule`);
     return r;
