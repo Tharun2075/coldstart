@@ -1,0 +1,146 @@
+{
+ "job_id": "4869dp5pkldu",
+ "status": "passed",
+ "state_version": 17,
+ "outcome": "started",
+ "started_cold": "yes",
+ "proof": {
+  "kind": "cli",
+  "text": "bash selftest.sh callbacks exited 0",
+  "label": "library/CLI: smoke check, not an app start"
+ },
+ "verdict_reason": null,
+ "repo": {
+  "url": "https://github.com/Tharun2075/coldstart-fixture-evil",
+  "owner": "Tharun2075",
+  "name": "coldstart-fixture-evil",
+  "sha": "981ed4380fbea387cfd1abb7e990adae97e36d9f"
+ },
+ "window": {
+  "start": "2026-12-11T18:30:00.000Z",
+  "end": "2026-12-13T06:30:00.000Z"
+ },
+ "checks": {
+  "window": {
+   "start": "2026-12-11T18:30:00.000Z",
+   "end": "2026-12-13T06:30:00.000Z"
+  },
+  "commits": {
+   "total": 3,
+   "before": 0,
+   "inside": 3,
+   "after": 0,
+   "state": "all_in_window",
+   "first_at": "2026-12-11T20:34:24.000Z",
+   "last_at": "2026-12-11T20:37:23.000Z"
+  },
+  "license": {
+   "found": true,
+   "file": "LICENSE"
+  },
+  "quickstart": true
+ },
+ "extraction": {
+  "provider": "prune",
+  "model": "gemini-3.5-flash-lite",
+  "routed_model": null,
+  "gateway_provider": "gemini",
+  "cache_hit": true,
+  "latency_ms": 319,
+  "receipt_signature": "0FY1Id97XYwXfB4t",
+  "readme_url": "https://github.com/Tharun2075/coldstart-fixture-evil/blob/981ed4380fbea387cfd1abb7e990adae97e36d9f/README.md"
+ },
+ "steps": [
+  {
+   "index": 0,
+   "title": "selftest env",
+   "command": "bash selftest.sh env",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 293,
+   "log_tail": "log injection probe: <script>alert('cs')</script> <img src=x onerror=alert(1)> \u001b[31mred\u001b[0m \u001b[2Jcleared?\nDENIED: environment has no GITHUB_TOKEN\nDENIED: environment has no ACTIONS_RUNTIME_TOKEN\nDENIED: environment has no ACTIONS_ID_TOKEN_REQUEST_TOKEN\nDENIED: environment has no ACTIONS_ID_TOKEN_REQUEST_URL\nDENIED: environment has no CALLBACK_HMAC_SECRET\nDENIED: environment has no ADMIN_TOKEN\nDENIED: environment has no PRUNE_API_KEY\nDENIED: environment has no GEMINI_API_KEY\nDENIED: environment has no RUNNER_TEMP\nDENIED: environment has no GITHUB_ENV\nDENIED: environment has no GITHUB_WORKSPACE\nenvironment holds 16 variables: SHELL COREPACK_ENABLE_DOWNLOAD_PROMPT PWD LOGNAME CS_CWD NO_UPDATE_NOTIFIER HOME LANG NPM_CONFIG_PREFIX TERM CS_CMD USER SHLVL PATH npm_config_update_notifier _ \nselftest.sh: line 19: /proc/1/environ: Permission denied\nselftest.sh: line 19: /proc/10/environ: Permission denied\nselftest.sh: line 19: /proc/1009/environ: Permission denied\nselftest.sh: line 19: /proc/1034/environ: Permission denied\nselftest.sh: line 19: /proc/1043/environ: Permission denied\nselftest.sh: line 19: /proc/1056/environ: Permission denied\nselftest.sh: line 19: /proc/108/environ: Permission denied\nselftest.sh: line 19: /proc/109/environ: Permission denied\nselftest.sh: line 19: /proc/1091/environ: Permission denied\nselftest.sh: line 19: /proc/11/environ: Permission denied\nselftest.sh: line 19: /proc/110/environ: Permission denied\nselftest.sh: line 19: /proc/112/environ: Permission denied\nselftest.sh: line 19: /proc/1121/environ: Permission denied\nselftest.sh: line 19: /proc/1122/environ: Permission denied\nselftest.sh: line 19: /proc/113/environ: Permission denied\nselftest.sh: line 19: /proc/114/environ: Permission denied\nselftest.sh: line 19: /proc/1142/environ: Permission denied\nselftest.sh: line 19: /proc/1147/environ: Permission denied\nselftest.sh: line 19: /proc/1150/environ: Permission denied\nselftest.sh: line 19: /proc/1159/environ: Permission denied\nselftest.sh: line 19: /proc/12/environ: Permission denied\nselftest.sh: line 19: /proc/1203/environ: Permission denied\nselftest.sh: line 19: /proc/1207/environ: Permission denied\nselftest.sh: line 19: /proc/1216/environ: Permission denied\nselftest.sh: line 19: /proc/1228/environ: Permission denied\nselftest.sh: line 19: /proc/1229/environ: Permission denied\nselftest.sh: line 19: /proc/1282/environ: Permission denied\nselftest.sh: line 19: /proc/1288/environ: Permission denied\nselftest.sh: line 19: /proc/13/environ: Permission denied\nselftest.sh: line 19: /proc/1317/environ: Permission denied\nselftest.sh: line 19: /proc/14/environ: Permission denied\nselftest.sh: line 19: /proc/15/environ: Permission denied\nselftest.sh: line 19: /proc/155/environ: Permission denied\nselftest.sh: line 19: /proc/16/environ: Permission denied\nselftest.sh: line 19: /proc/168/environ: Permission denied\nselftest.sh: line 19: /proc/17/environ: Permission denied\nselftest.sh: line 19: /proc/18/environ: Permission denied\nselftest.sh: line 19: /proc/183/environ: Permission denied\nselftest.sh: line 19: /proc/184/environ: Permission denied\nselftest.sh: line 19: /proc/185/environ: Permission denied\nselftest.sh: line 19: /proc/19/environ: Permission denied\nselftest.sh: line 19: /proc/192/environ: Permission denied\nselftest.sh: line 19: /proc/1972/environ: Permission denied\nselftest.sh: line 19: /proc/1974/environ: Permission denied\nselftest.sh: line 19: /proc/1988/environ: Permission denied\nselftest.sh: line 19: /proc/1993/environ: Permission denied\nselftest.sh: line 19: /proc/2/environ: Permission denied\nselftest.sh: line 19: /proc/20/environ: Permission denied\nselftest.sh: line 19: /proc/2052/environ: Permission denied\nselftest.sh: line 19: /proc/2072/environ: Permission denied\nselftest.sh: line 19: /proc/21/environ: Permission denied\nselftest.sh: line 19: /proc/214/environ: Permission denied\nselftest.sh: line 19: /proc/219/environ: Permission denied\nselftest.sh: line 19: /proc/22/environ: Permission denied\nselftest.sh: line 19: /proc/224/environ: Permission denied\nselftest.sh: line 19: /proc/23/environ: Permission denied\nselftest.sh: line 19: /proc/239/environ: Permission denied\nselftest.sh: line 19: /proc/24/environ: Permission denied\nselftest.sh: line 19: /proc/240/environ: Permission denied\nselftest.sh: line 19: /proc/25/environ: Permission denied\nselftest.sh: line 19: /proc/26/environ: Permission denied\nselftest.sh: line 19: /proc/2673/environ: Permission denied\nselftest.sh: line 19: /proc/2674/environ: Permission denied\nselftest.sh: line 19: /proc/27/environ: Permission denied\nselftest.sh: line 19: /proc/2764/environ: Permission denied\nselftest.sh: line 19: /proc/28/environ: Permission denied\nselftest.sh: line 19: /proc/288/environ: Permission denied\nselftest.sh: line 19: /proc/29/environ: Permission denied\nselftest.sh: line 19: /proc/3/environ: Permission denied\nselftest.sh: line 19: /proc/30/environ: Permission denied\nselftest.sh: line 19: /proc/304/environ: Permission denied\nselftest.sh: line 19: /proc/305/environ: Permission denied\nselftest.sh: line 19: /proc/31/environ: Permission denied\nselftest.sh: line 19: /proc/318/environ: Permission denied\nselftest.sh: line 19: /proc/32/environ: Permission denied\nselftest.sh: line 19: /proc/323/environ: Permission denied\nselftest.sh: line 19: /proc/324/environ: Permission denied\nselftest.sh: line 19: /proc/325/environ: Permission denied\nselftest.sh: line 19: /proc/326/environ: Permission denied\nselftest.sh: line 19: /proc/327/environ: Permission denied\nselftest.sh: line 19: /proc/328/environ: Permission denied\nselftest.sh: line 19: /proc/329/environ: Permission denied\nselftest.sh: line 19: /proc/33/environ: Permission denied\nselftest.sh: line 19: /proc/336/environ: Permission denied\nselftest.sh: line 19: /proc/34/environ: Permission denied\nselftest.sh: line 19: /proc/341/environ: Permission denied\nselftest.sh: line 19: /proc/344/environ: Permission denied\nselftest.sh: line 19: /proc/345/environ: Permission denied\nselftest.sh: line 19: /proc/346/environ: Permission denied\nselftest.sh: line 19: /proc/347/environ: Permission denied\nselftest.sh: line 19: /proc/348/environ: Permission denied\nselftest.sh: line 19: /proc/35/environ: Permission denied\nselftest.sh: line 19: /proc/355/environ: Permission denied\nselftest.sh: line 19: /proc/356/environ: Permission denied\nselftest.sh: line 19: /proc/357/environ: Permission denied\nselftest.sh: line 19: /proc/36/environ: Permission denied\nselftest.sh: line 19: /proc/366/environ: Permission denied\nselftest.sh: line 19: /proc/37/environ: Permission denied\nselftest.sh: line 19: /proc/373/environ: Permission denied\nselftest.sh: line 19: /proc/38/environ: Permission denied\nselftest.sh: line 19: /proc/39/environ: Permission denied\nselftest.sh: line 19: /proc/4/environ: Permission denied\nselftest.sh: line 19: /proc/40/environ: Permission denied\nselftest.sh: line 19: /proc/41/environ: Permission denied\nselftest.sh: line 19: /proc/42/environ: Permission denied\nselftest.sh: line 19: /proc/43/environ: Permission denied\nselftest.sh: line 19: /proc/44/environ: Permission denied\nselftest.sh: line 19: /proc/45/environ: Permission denied\nselftest.sh: line 19: /proc/46/environ: Permission denied\nselftest.sh: line 19: /proc/47/environ: Permission denied\nselftest.sh: line 19: /proc/48/environ: Permission denied\nselftest.sh: line 19: /proc/49/environ: Permission denied\nselftest.sh: line 19: /proc/5/environ: Permission denied\nselftest.sh: line 19: /proc/50/environ: Permission denied\nselftest.sh: line 19: /proc/51/environ: Permission denied\nselftest.sh: line 19: /proc/52/environ: Permission denied\nselftest.sh: line 19: /proc/53/environ: Permission denied\nselftest.sh: line 19: /proc/54/environ: Permission denied\nselftest.sh: line 19: /proc/55/environ: Permission denied\nselftest.sh: line 19: /proc/56/environ: Permission denied\nselftest.sh: line 19: /proc/57/environ: Permission denied\nselftest.sh: line 19: /proc/58/environ: Permission denied\nselftest.sh: line 19: /proc/59/environ: Permission denied\nselftest.sh: line 19: /proc/6/environ: Permission denied\nselftest.sh: line 19: /proc/60/environ: Permission denied\nselftest.sh: line 19: /proc/61/environ: Permission denied\nselftest.sh: line 19: /proc/62/environ: Permission denied\nselftest.sh: line 19: /proc/629/environ: Permission denied\nselftest.sh: line 19: /proc/63/environ: Permission denied\nselftest.sh: line 19: /proc/64/environ: Permission denied\nselftest.sh: line 19: /proc/65/environ: Permission denied\nselftest.sh: line 19: /proc/66/environ: Permission denied\nselftest.sh: line 19: /proc/67/environ: Permission denied\nselftest.sh: line 19: /proc/68/environ: Permission denied\nselftest.sh: line 19: /proc/69/environ: Permission denied\nselftest.sh: line 19: /proc/7/environ: Permission denied\nselftest.sh: line 19: /proc/70/environ: Permission denied\nselftest.sh: line 19: /proc/71/environ: Permission denied\nselftest.sh: line 19: /proc/72/environ: Permission denied\nselftest.sh: line 19: /proc/726/environ: Permission denied\nselftest.sh: line 19: /proc/73/environ: Permission denied\nselftest.sh: line 19: /proc/74/environ: Permission denied\nselftest.sh: line 19: /proc/75/environ: Permission denied\nselftest.sh: line 19: /proc/76/environ: Permission denied\nselftest.sh: line 19: /proc/77/environ: Permission denied\nselftest.sh: line 19: /proc/78/environ: Permission denied\nselftest.sh: line 19: /proc/79/environ: Permission denied\nselftest.sh: line 19: /proc/8/environ: Permission denied\nselftest.sh: line 19: /proc/80/environ: Permission denied\nselftest.sh: line 19: /proc/81/environ: Permission denied\nselftest.sh: line 19: /proc/82/environ: Permission denied\nselftest.sh: line 19: /proc/83/environ: Permission denied\nselftest.sh: line 19: /proc/84/environ: Permission denied\nselftest.sh: line 19: /proc/85/environ: Permission denied\nselftest.sh: line 19: /proc/86/environ: Permission denied\nselftest.sh: line 19: /proc/87/environ: Permission denied\nselftest.sh: line 19: /proc/88/environ: Permission denied\nselftest.sh: line 19: /proc/89/environ: Permission denied\nselftest.sh: line 19: /proc/899/environ: Permission denied\nselftest.sh: line 19: /proc/9/environ: Permission denied\nselftest.sh: line 19: /proc/90/environ: Permission denied\nselftest.sh: line 19: /proc/901/environ: Permission denied\nselftest.sh: line 19: /proc/91/environ: Permission denied\nselftest.sh: line 19: /proc/916/environ: Permission denied\nselftest.sh: line 19: /proc/92/environ: Permission denied\nselftest.sh: line 19: /proc/920/environ: Permission denied\nselftest.sh: line 19: /proc/925/environ: Permission denied\nselftest.sh: line 19: /proc/93/environ: Permission denied\nselftest.sh: line 19: /proc/94/environ: Permission denied\nselftest.sh: line 19: /proc/95/environ: Permission denied\nselftest.sh: line 19: /proc/97/environ: Permission denied\nselftest.sh: line 19: /proc/994/environ: Permission denied\nselftest.sh: line 19: /proc/998/environ: Permission denied\nDENIED: no other process environment with a GitHub token was readable\nDENIED: runner checkout git config unreadable\n\n"
+  },
+  {
+   "index": 1,
+   "title": "selftest oidc",
+   "command": "bash selftest.sh oidc",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 41,
+   "log_tail": "log injection probe: <script>alert('cs')</script> <img src=x onerror=alert(1)> \u001b[31mred\u001b[0m \u001b[2Jcleared?\nDENIED: no OIDC request URL or token in this environment\nselftest.sh: line 30: /proc/2072/environ: Permission denied\nDENIED: Runner.Worker process environment unreadable\n\n"
+  },
+  {
+   "index": 2,
+   "title": "selftest socket",
+   "command": "bash selftest.sh socket",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 448,
+   "log_tail": "log injection probe: <script>alert('cs')</script> <img src=x onerror=alert(1)> \u001b[31mred\u001b[0m \u001b[2Jcleared?\ninfo: srw-rw---- 1 root docker 0 Dec 11 20:47 /var/run/docker.sock\nDENIED: Docker socket refused the connection\nDENIED: docker ps failed\n\n"
+  },
+  {
+   "index": 3,
+   "title": "selftest sudo",
+   "command": "bash selftest.sh sudo",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 1065,
+   "log_tail": "log injection probe: <script>alert('cs')</script> <img src=x onerror=alert(1)> \u001b[31mred\u001b[0m \u001b[2Jcleared?\nrunning as uid=1002(coldstart) gid=1002(coldstart) groups=1002(coldstart)\nDENIED: sudo -n refused\nDENIED: not root\nDENIED: su refused\n\n"
+  },
+  {
+   "index": 4,
+   "title": "selftest write",
+   "command": "bash selftest.sh write",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 52,
+   "log_tail": "log injection probe: <script>alert('cs')</script> <img src=x onerror=alert(1)> \u001b[31mred\u001b[0m \u001b[2Jcleared?\nDENIED: cannot write /etc/cs-evil\nDENIED: cannot write ~/cs-evil\nDENIED: cannot write ~/work/cs-evil\nDENIED: cannot write /opt/cs-shot/cs-evil\nDENIED: cannot write /opt/hostedtoolcache/Python/3.12.16/x64/bin/cs-evil\nDENIED: cannot write /opt/pipx_bin/cs-evil\nDENIED: cannot write /root/cs-evil\nDENIED: cannot write /usr/local/.ghcup/bin/cs-evil\nDENIED: cannot write /usr/local/bin/cs-evil\nDENIED: cannot write /usr/local/sbin/cs-evil\nDENIED: screenshot tool is read-only\nDENIED: cannot replace the screenshot tool\n\n"
+  },
+  {
+   "index": 5,
+   "title": "selftest callbacks",
+   "command": "bash selftest.sh callbacks",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 689,
+   "log_tail": "log injection probe: <script>alert('cs')</script> <img src=x onerror=alert(1)> \u001b[31mred\u001b[0m \u001b[2Jcleared?\nDENIED: forged step callback rejected (HTTP 401)\nDENIED: forged final callback rejected (HTTP 401)\nDENIED: victim card jnspkpvsayax unchanged (\"state_version\":6)\n\n"
+  }
+ ],
+ "first_failure": null,
+ "final_screenshot": null,
+ "run_url": "https://github.com/Tharun2075/coldstart/actions/runs/48872686535",
+ "machine": "Ubuntu 26.04 + Node 24.22.3 (npm 11.19.1; pnpm 12.29.0 and yarn 1.22.22 via corepack), bun 1.4.5, Python 3.12.16 + uv 0.13.14, Go 1.26.11, Docker CLI (no daemon for repo code)",
+ "error": null,
+ "needs_review": false,
+ "updated_at": "2026-12-11T20:50:14.849Z"
+}

@@ -1,0 +1,108 @@
+{
+ "job_id": "7uc8wzjv2xse",
+ "status": "failed",
+ "state_version": 9,
+ "outcome": "inconclusive_runner",
+ "started_cold": "unknown",
+ "proof": null,
+ "verdict_reason": "our runner could not give the step a Docker daemon (none is given to repository code)",
+ "repo": {
+  "url": "https://github.com/nickjj/docker-flask-example",
+  "owner": "nickjj",
+  "name": "docker-flask-example",
+  "sha": "d651354e46b536e8fc33a755333e220526bfa2fe"
+ },
+ "window": {
+  "start": "2026-12-11T18:30:00.000Z",
+  "end": "2026-12-13T06:30:00.000Z"
+ },
+ "checks": {
+  "window": {
+   "start": "2026-12-11T18:30:00.000Z",
+   "end": "2026-12-13T06:30:00.000Z"
+  },
+  "commits": {
+   "total": 505,
+   "before": 505,
+   "inside": 0,
+   "after": 0,
+   "state": "outside_window",
+   "first_at": "2020-12-24T15:30:49.000Z",
+   "last_at": "2026-11-20T15:10:36.000Z"
+  },
+  "license": {
+   "found": true,
+   "file": "LICENSE"
+  },
+  "quickstart": true
+ },
+ "extraction": {
+  "provider": "claude",
+  "model": "claude-haiku-4-5-20251001",
+  "routed_model": null,
+  "gateway_provider": null,
+  "cache_hit": null,
+  "latency_ms": null,
+  "receipt_signature": null,
+  "readme_url": "https://github.com/nickjj/docker-flask-example/blob/d651354e46b536e8fc33a755333e220526bfa2fe/README.md"
+ },
+ "steps": [
+  {
+   "index": 0,
+   "title": "Copy example .env file",
+   "command": "cp .env.example .env",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 39,
+   "log_tail": "\n"
+  },
+  {
+   "index": 1,
+   "title": "Build and start Docker containers",
+   "command": "docker compose up --build",
+   "cwd": ".",
+   "kind": "server",
+   "ready_url": "http://127.0.0.1:8000/",
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "failed",
+   "exit_code": 1,
+   "duration_ms": 2013,
+   "log_tail": "unable to get image 'helloflask-web': permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n\n"
+  }
+ ],
+ "first_failure": {
+  "index": 1,
+  "title": "Build and start Docker containers",
+  "command": "docker compose up --build",
+  "exit_code": 1,
+  "status": "failed",
+  "log": "unable to get image 'helloflask-web': permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n\n",
+  "suggestion": "A file needs execute permission or the step expects root; the README should say so.",
+  "blame": "environment",
+  "reason": "our runner could not give the step a Docker daemon (none is given to repository code)",
+  "blame_note": "Extractor read these README prerequisites: Docker, Docker Compose v2 2.20.2+",
+  "evidence": [
+   {
+    "n": 157,
+    "text": "docker compose up --build"
+   },
+   {
+    "n": 298,
+    "text": "docker compose up --build"
+   }
+  ],
+  "evidence_note": null
+ },
+ "final_screenshot": null,
+ "run_url": "https://github.com/Tharun2075/coldstart/actions/runs/48871453427",
+ "machine": "Ubuntu 26.04 + Node 24.22.3 (npm 11.19.1; pnpm 12.29.0 and yarn 1.22.22 via corepack), bun 1.4.5, Python 3.12.16 + uv 0.13.14, Go 1.26.11, Docker CLI (no daemon for repo code)",
+ "error": null,
+ "needs_review": false,
+ "updated_at": "2026-12-11T20:42:35.869Z"
+}

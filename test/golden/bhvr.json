@@ -1,0 +1,118 @@
+{
+ "job_id": "uepx4e552xse",
+ "status": "failed",
+ "state_version": 7,
+ "outcome": "inconclusive_runner",
+ "started_cold": "unknown",
+ "proof": null,
+ "verdict_reason": "our runner could not answer the command's interactive prompts (no terminal, no one to answer)",
+ "repo": {
+  "url": "https://github.com/stevedylandev/bhvr",
+  "owner": "stevedylandev",
+  "name": "bhvr",
+  "sha": "a4993cc833d57eaa640cd8a31bda0896c21a0966"
+ },
+ "window": {
+  "start": "2026-12-11T18:30:00.000Z",
+  "end": "2026-12-13T06:30:00.000Z"
+ },
+ "checks": {
+  "window": {
+   "start": "2026-12-11T18:30:00.000Z",
+   "end": "2026-12-13T06:30:00.000Z"
+  },
+  "commits": {
+   "total": 45,
+   "before": 45,
+   "inside": 0,
+   "after": 0,
+   "state": "outside_window",
+   "first_at": "2025-04-26T23:44:57.000Z",
+   "last_at": "2026-03-28T23:48:41.000Z"
+  },
+  "license": {
+   "found": true,
+   "file": "LICENSE"
+  },
+  "quickstart": true
+ },
+ "extraction": {
+  "provider": "prune",
+  "model": "gemini-3.5-flash-lite",
+  "routed_model": null,
+  "gateway_provider": "gemini",
+  "cache_hit": true,
+  "latency_ms": 494,
+  "receipt_signature": "HgDsAHNqlxwdMjYr",
+  "readme_url": "https://github.com/stevedylandev/bhvr/blob/a4993cc833d57eaa640cd8a31bda0896c21a0966/README.md"
+ },
+ "steps": [
+  {
+   "index": 0,
+   "title": "Quick start",
+   "command": "bun create bhvr@latest my-app",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "failed",
+   "exit_code": 1,
+   "duration_ms": 612,
+   "log_tail": "Resolving dependencies\nResolved, downloaded and extracted [110]\nSaved lockfile\n\n\n\n  _     _\n | |   | |\n | |__ | |____   ___ __\n | '_ \\| '_ \\ \\ / / '__|\n | |_) | | | \\ V /| |\n |_.__/|_| |_|\\_/ |_|\n\n\u2139 \ud83e\uddab Lets build \ud83e\uddab\n\u2139 https://github.com/stevedylandev/bhvr\n\n\n ERROR  Project creation cancelled.\n\n\n"
+  },
+  {
+   "index": 1,
+   "title": "Change directory",
+   "command": "cd my-app",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "not_run",
+   "exit_code": null,
+   "duration_ms": null,
+   "log_tail": ""
+  },
+  {
+   "index": 2,
+   "title": "Run dev server",
+   "command": "bun dev",
+   "cwd": ".",
+   "kind": "server",
+   "ready_url": "http://127.0.0.1:3000/",
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "not_run",
+   "exit_code": null,
+   "duration_ms": null,
+   "log_tail": ""
+  }
+ ],
+ "first_failure": {
+  "index": 0,
+  "title": "Quick start",
+  "command": "bun create bhvr@latest my-app",
+  "exit_code": 1,
+  "status": "failed",
+  "log": "Resolving dependencies\nResolved, downloaded and extracted [110]\nSaved lockfile\n\n\n\n  _     _\n | |   | |\n | |__ | |____   ___ __\n | '_ \\| '_ \\ \\ / / '__|\n | |_) | | | \\ V /| |\n |_.__/|_| |_|\\_/ |_|\n\n\u2139 \ud83e\uddab Lets build \ud83e\uddab\n\u2139 https://github.com/stevedylandev/bhvr\n\n\n ERROR  Project creation cancelled.\n\n\n",
+  "suggestion": null,
+  "blame": "environment",
+  "reason": "our runner could not answer the command's interactive prompts (no terminal, no one to answer)",
+  "blame_note": "Extractor read these README prerequisites: bun",
+  "evidence": [
+   {
+    "n": 22,
+    "text": "bun create bhvr@latest my-app"
+   }
+  ],
+  "evidence_note": null
+ },
+ "final_screenshot": null,
+ "run_url": "https://github.com/Tharun2075/coldstart/actions/runs/48871688892",
+ "machine": "Ubuntu 26.04 + Node 24.22.3 (npm 11.19.1; pnpm 12.29.0 and yarn 1.22.22 via corepack), bun 1.4.5, Python 3.12.16 + uv 0.13.14, Go 1.26.11, Docker CLI (no daemon for repo code)",
+ "error": null,
+ "needs_review": false,
+ "updated_at": "2026-12-11T20:44:24.543Z"
+}

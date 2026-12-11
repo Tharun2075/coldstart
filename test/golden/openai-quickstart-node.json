@@ -1,0 +1,75 @@
+{
+ "job_id": "7656egz62xse",
+ "status": "passed",
+ "state_version": 7,
+ "outcome": "steps_passed",
+ "started_cold": "not_applicable",
+ "proof": {
+  "kind": "installed",
+  "text": "installed: the README's install commands exited 0; nothing was started"
+ },
+ "verdict_reason": null,
+ "repo": {
+  "url": "https://github.com/openai/openai-quickstart-node",
+  "owner": "openai",
+  "name": "openai-quickstart-node",
+  "sha": "6e6e03496440913a82ccba6f17c2f41caa948c58"
+ },
+ "window": {
+  "start": "2026-12-11T18:30:00.000Z",
+  "end": "2026-12-13T06:30:00.000Z"
+ },
+ "checks": {
+  "window": {
+   "start": "2026-12-11T18:30:00.000Z",
+   "end": "2026-12-13T06:30:00.000Z"
+  },
+  "commits": {
+   "total": 41,
+   "before": 41,
+   "inside": 0,
+   "after": 0,
+   "state": "outside_window",
+   "first_at": "2022-01-28T19:45:17.000Z",
+   "last_at": "2025-01-23T16:36:12.000Z"
+  },
+  "license": {
+   "found": true,
+   "file": "LICENSE"
+  },
+  "quickstart": true
+ },
+ "extraction": {
+  "provider": "prune",
+  "model": "gemini-3.5-flash-lite",
+  "routed_model": null,
+  "gateway_provider": "gemini",
+  "cache_hit": true,
+  "latency_ms": 272,
+  "receipt_signature": "T69QLmiGt9XnY9OT",
+  "readme_url": "https://github.com/openai/openai-quickstart-node/blob/6e6e03496440913a82ccba6f17c2f41caa948c58/README.md"
+ },
+ "steps": [
+  {
+   "index": 0,
+   "title": "Install the OpenAI Node.js SDK",
+   "command": "npm install openai",
+   "cwd": ".",
+   "kind": "command",
+   "ready_url": null,
+   "ready_url_hit": null,
+   "http_status": null,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": 1134,
+   "log_tail": "\nadded 23 packages, and audited 24 packages in 1s\n\n1 package is looking for funding\n  run `npm fund` for details\n\n1 critical severity vulnerability\n\nTo address all issues, run:\n  npm audit fix\n\nRun `npm audit` for details.\n\n"
+  }
+ ],
+ "first_failure": null,
+ "final_screenshot": null,
+ "run_url": "https://github.com/Tharun2075/coldstart/actions/runs/48871379134",
+ "machine": "Ubuntu 26.04 + Node 24.22.3 (npm 11.19.1; pnpm 12.29.0 and yarn 1.22.22 via corepack), bun 1.4.5, Python 3.12.16 + uv 0.13.14, Go 1.26.11, Docker CLI (no daemon for repo code)",
+ "error": null,
+ "needs_review": false,
+ "updated_at": "2026-12-11T20:42:50.206Z"
+}
