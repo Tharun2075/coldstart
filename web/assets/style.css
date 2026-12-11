@@ -28,7 +28,7 @@ h1, h2, h3 { font-family: var(--display); letter-spacing: -0.02em; line-height: 
 /* Landing */
 .hero { padding: 72px 0 48px; }
 .hero h1 { font-size: clamp(36px, 6vw, 60px); font-weight: 700; max-width: 14ch; }
-.hero h1 em { font-style: normal; color: var(--accent); }
+.hero h1 em { font-style: normal; color: var(--success); } /* accent green is 2.2:1 on --bg; success passes AA */
 .hero p.lede { color: var(--muted); font-size: 18px; max-width: 56ch; margin: 20px 0 32px; }
 form.run { display: flex; gap: 10px; flex-wrap: wrap; max-width: 680px; }
 form.run label { position: absolute; left: -9999px; }
@@ -89,7 +89,7 @@ ol.steps > li:first-child { border-top: 0; padding-top: 4px; }
 .chip { font: 600 12px var(--mono); padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
 .chip.passed { color: var(--success); border-color: var(--success); }
 .chip.failed, .chip.timed_out { color: var(--highlight); border-color: var(--highlight); }
-.chip.running { color: var(--accent); border-color: var(--accent); }
+.chip.running { color: var(--ink); border-color: var(--accent); }
 .chip.interrupted { color: var(--warn); border-color: var(--warn); }
 .step-facts { font: 12px var(--mono); color: var(--muted); margin-top: 6px; }
 details.log { margin-top: 8px; }
