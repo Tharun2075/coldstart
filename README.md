@@ -21,6 +21,8 @@ starts, the first failing step, and one verdict: *started cold: yes / no / incom
 | Check up to 10 repos yourself | https://coldstart.picchess.workers.dev/batch |
 
 Paste your own public GitHub repo on the home page; the card fills in live, usually in 2 to 4 minutes.
+The home page also shows a gallery of finished real runs (filter: all / starts cold / fails cold), served
+from a stored snapshot so it loads even when GitHub Actions is down: `GET /api/gallery`.
 
 ## Who it's for
 
@@ -81,7 +83,9 @@ flowchart LR
   recorded on the card.
 - **Featherless AI**: second in the chain; skipped while no `FEATHERLESS_API_KEY` is set (not set today).
 - **Claude** (`claude-haiku-4-5`): third; then a rule-based extractor that reads fenced shell blocks.
-- **Fueler**: proof-of-work export per card (see below). ColdStart never posts to Fueler for you.
+- **Fueler**: every finished card has a "Proof of work (Fueler)" button with a copyable markdown block and
+  JSON at `/api/cards/{id}/fueler.json` (title, repo, SHA, verdict, first failure, card URL), plus a link to
+  https://fueler.io to add it to your profile. ColdStart never posts to Fueler for you.
 
 ## Build log
 
