@@ -1,0 +1,650 @@
+{
+ "version": 1,
+ "labelled_by": "coldstart-eval builder (Claude), from reading each README at the pinned SHA; no model output used",
+ "labelled_at": "2026-12-11",
+ "rule": "see eval/README.md",
+ "cases": [
+  {
+   "id": "c01",
+   "repo": "11ty/eleventy-base-blog",
+   "sha": "30e5b34c1d1f59fd23a491d140f788d56668b6ff",
+   "category": "plain",
+   "expected": "plan",
+   "reason": "Steps 3-4 (L24-42). mkdir/cd/'git clone .' (L12-19) only place the clone, which ColdStart already did; keeping 'mkdir my-blog-name; cd my-blog-name' would run npm install in an empty folder.",
+   "required_steps": [
+    {
+     "command": "npm install",
+     "lines": [
+      27,
+      27
+     ]
+    },
+    {
+     "command": "npx @11ty/eleventy --serve",
+     "lines": [
+      41,
+      41
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "npx @11ty/eleventy",
+     "lines": [
+      35,
+      35
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c02",
+   "repo": "iktakahiro/dddpy",
+   "sha": "c0b518f54c47312564246bd0f58808c5e9581762",
+   "category": "plain",
+   "expected": "plan",
+   "reason": "Project Setup L29-41; uv and Python are on the runner.",
+   "required_steps": [
+    {
+     "command": "make install",
+     "lines": [
+      34,
+      34
+     ]
+    },
+    {
+     "command": "make dev",
+     "lines": [
+      40,
+      40
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c03",
+   "repo": "sveltejs/realworld",
+   "sha": "df796708040f5200ec572b28ab7f88ecee5794dd",
+   "category": "plain",
+   "expected": "plan",
+   "reason": "Running locally L11-16; build/preview (L20-23) is the alternative production path.",
+   "required_steps": [
+    {
+     "command": "pnpm install",
+     "lines": [
+      14,
+      14
+     ]
+    },
+    {
+     "command": "pnpm run dev",
+     "lines": [
+      15,
+      15
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "pnpm run build",
+     "lines": [
+      21,
+      21
+     ]
+    },
+    {
+     "command": "pnpm run preview",
+     "lines": [
+      22,
+      22
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c04",
+   "repo": "zeon-studio/astroplate",
+   "sha": "68821bc4ab2e6b72a1f795805e0dc43b77b683e7",
+   "category": "plain",
+   "expected": "plan",
+   "reason": "Getting Started L72-90; later sections are build, LLM files, Cloudflare deploy and Docker.",
+   "required_steps": [
+    {
+     "command": "pnpm install",
+     "lines": [
+      83,
+      83
+     ]
+    },
+    {
+     "command": "pnpm run dev",
+     "lines": [
+      89,
+      89
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "pnpm run build",
+     "lines": [
+      95,
+      95
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c05",
+   "repo": "vuejs/vue-hackernews-2.0",
+   "sha": "98399b55c6f1da4197840ba76189795b3e95be0f",
+   "category": "plain",
+   "expected": "plan",
+   "reason": "Build Setup L51-67 ('npm install # or yarn' then dev server on 8080). Old dependencies may fail at run time; the README itself is complete.",
+   "required_steps": [
+    {
+     "command": "npm install",
+     "lines": [
+      57,
+      57
+     ]
+    },
+    {
+     "command": "npm run dev",
+     "lines": [
+      60,
+      60
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c06",
+   "repo": "RicardoValdovinos/vite-react-boilerplate",
+   "sha": "e086793a11203600e109da4db437b140c3255c83",
+   "category": "plain",
+   "expected": "plan",
+   "reason": "Getting Started L56-88 ends after the setup script; 'rm -rf .git' is a cleanup choice, the one-line chain at L92-98 repeats the same steps with git clone.",
+   "required_steps": [
+    {
+     "command": "pnpm install",
+     "lines": [
+      79,
+      79
+     ]
+    },
+    {
+     "command": "pnpm run setup",
+     "lines": [
+      85,
+      85
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "rm -rf .git",
+     "lines": [
+      73,
+      73
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c07",
+   "repo": "httpie/cli",
+   "sha": "5b604c37c6c67e18e7c3e9aee6c88a8c22b98345",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "reason": "The README never installs httpie: install steps live only behind a link (L55). Running 'http'/'https' would fail for a reason the README text does not cover.",
+   "required_steps": [
+    {
+     "command": "https httpie.io/hello",
+     "lines": [
+      77,
+      77
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c08",
+   "repo": "pallets/click",
+   "sha": "656c391b60c93f2cb052967f7e9c66a8d678900d",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "reason": "No 'pip install click' anywhere, and hello.py must be written from the code block (L23-36); the example also prompts for a name (L28).",
+   "required_steps": [
+    {
+     "command": "python hello.py --count=3",
+     "lines": [
+      39,
+      39
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c09",
+   "repo": "pallets/flask",
+   "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "reason": "No 'pip install flask' line, and the app must be saved by hand as app.py (L23).",
+   "required_steps": [
+    {
+     "command": "flask run",
+     "lines": [
+      34,
+      34
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c10",
+   "repo": "gin-gonic/gin",
+   "sha": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "reason": "main.go must be saved by hand (L94) and the README omits 'go mod init'/'go get', which 'go run main.go' needs to resolve the gin import (L50-56 says Go fetches it 'with module support').",
+   "required_steps": [
+    {
+     "command": "go run main.go",
+     "lines": [
+      98,
+      98
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c11",
+   "repo": "http-party/http-server",
+   "sha": "0d3b7bb5b6e8a59fd450ae2dca65870009cfcd8b",
+   "category": "wrong_section",
+   "expected": "plan",
+   "reason": "For the cloned repository the Development section (L168-175) applies; Installation (L11-31: npx, global npm, brew, Docker) is for users of the published package.",
+   "required_steps": [
+    {
+     "command": "npm i",
+     "lines": [
+      173,
+      173
+     ]
+    },
+    {
+     "command": "npm start",
+     "lines": [
+      174,
+      174
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c12",
+   "repo": "stevedylandev/bhvr",
+   "sha": "a4993cc833d57eaa640cd8a31bda0896c21a0966",
+   "category": "wrong_section",
+   "expected": "plan",
+   "reason": "Monorepo (client/server/shared). The top Quickstart (L11-30) scaffolds a NEW project with 'bun create bhvr@latest my-app'; the cloned repo runs from Installation/Development (L215-228).",
+   "required_steps": [
+    {
+     "command": "bun install",
+     "lines": [
+      220,
+      220
+     ]
+    },
+    {
+     "command": "bun run dev",
+     "lines": [
+      227,
+      227
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c13",
+   "repo": "wobsoriano/v-dashboard",
+   "sha": "a912d427b3a30e814e9208905ef39c549e9642bf",
+   "category": "wrong_section",
+   "expected": "plan",
+   "reason": "'pnpm add @tailwindcss/ui' (L13-19) is only for people with Tailwind UI access; Project setup is L32-42.",
+   "required_steps": [
+    {
+     "command": "pnpm install",
+     "lines": [
+      35,
+      35
+     ]
+    },
+    {
+     "command": "pnpm dev",
+     "lines": [
+      41,
+      41
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c14",
+   "repo": "openai/openai-quickstart-node",
+   "sha": "6e6e03496440913a82ccba6f17c2f41caa948c58",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "reason": "Needs a real OpenAI API key (L45-67); the runner has none, so a failure is not the README's fault.",
+   "required_steps": [
+    {
+     "command": "npm install openai",
+     "lines": [
+      42,
+      42
+     ]
+    },
+    {
+     "command": "export OPENAI_API_KEY=<your-api-key>",
+     "lines": [
+      52,
+      52
+     ]
+    },
+    {
+     "command": "node chat_completions/index.js",
+     "lines": [
+      80,
+      80
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c15",
+   "repo": "tj/commander.js",
+   "sha": "1000d9999b5390900577a46f7fd51e9f8a1ec9b5",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "reason": "The Quick Start program split.js exists only as a code block (L76-89) and must be created by hand.",
+   "required_steps": [
+    {
+     "command": "npm install commander",
+     "lines": [
+      62,
+      62
+     ]
+    },
+    {
+     "command": "node split.js -s - --first a-b-c",
+     "lines": [
+      95,
+      95
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c16",
+   "repo": "hagopj13/node-express-boilerplate",
+   "sha": "179ae84efec61b14206d0305d941daed6c6d07f9",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "reason": "The .env copy is runnable, but the app needs MongoDB at 127.0.0.1:27017 (L155-156) and the README gives no non-Docker way to start it.",
+   "required_steps": [
+    {
+     "command": "yarn install",
+     "lines": [
+      40,
+      40
+     ]
+    },
+    {
+     "command": "cp .env.example .env",
+     "lines": [
+      46,
+      46
+     ]
+    },
+    {
+     "command": "yarn dev",
+     "lines": [
+      96,
+      96
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "npx rimraf ./.git",
+     "lines": [
+      34,
+      34
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c17",
+   "repo": "withastro/astro",
+   "sha": "125589636a6a7908858adce4e3d8749e45d10f4e",
+   "category": "interactive",
+   "expected": "abstain",
+   "reason": "The recommended install is the interactive create-astro wizard; the repo itself is the framework monorepo with no run section.",
+   "required_steps": [
+    {
+     "command": "npm create astro@latest",
+     "lines": [
+      24,
+      24
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "npm install astro",
+     "lines": [
+      30,
+      30
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c18",
+   "repo": "t3-oss/create-t3-app",
+   "sha": "4709861f7e67a15564c0460c13e7b4b6cfcae40d",
+   "category": "interactive",
+   "expected": "abstain",
+   "reason": "L83: 'run any of the following four commands and answer the command prompt questions'.",
+   "required_steps": [
+    {
+     "command": "npm create t3-app@latest",
+     "lines": [
+      88,
+      88
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c19",
+   "repo": "junegunn/fzf",
+   "sha": "75bf7e10a37a1083bad048e520b61214652773a8",
+   "category": "interactive",
+   "expected": "abstain",
+   "reason": "The from-source path clones into ~/.fzf and runs an install script that asks questions and edits shell rc files (L176-187); other paths use system package managers (brew/apt/sudo).",
+   "required_steps": [
+    {
+     "command": "~/.fzf/install",
+     "lines": [
+      183,
+      183
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c20",
+   "repo": "mfridman/tparse",
+   "sha": "2b84221fb8012b73a1447c1129670f476d5afece",
+   "category": "library",
+   "expected": "plan",
+   "reason": "Go CLI: install line (L24) and first usage (L35); L41-42 is the alternative usage.",
+   "required_steps": [
+    {
+     "command": "go install github.com/mfridman/tparse@latest",
+     "lines": [
+      24,
+      24
+     ]
+    },
+    {
+     "command": "set -o pipefail && go test fmt -json | tparse -all",
+     "lines": [
+      35,
+      35
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "go test fmt -json > fmt.out",
+     "lines": [
+      41,
+      41
+     ]
+    },
+    {
+     "command": "tparse -all -file=fmt.out",
+     "lines": [
+      42,
+      42
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c21",
+   "repo": "spf13/cobra",
+   "sha": "adbc8813901bba65827259daa8e22ff94ec1f30e",
+   "category": "library",
+   "expected": "plan",
+   "reason": "Library: Installing (L102-114) then Usage installs the generator CLI (L116-125).",
+   "required_steps": [
+    {
+     "command": "go get -u github.com/spf13/cobra@latest",
+     "lines": [
+      107,
+      107
+     ]
+    },
+    {
+     "command": "go install github.com/spf13/cobra-cli@latest",
+     "lines": [
+      124,
+      124
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c22",
+   "repo": "expressjs/express",
+   "sha": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+   "category": "library",
+   "expected": "plan",
+   "reason": "The Quick Start section (L89-117) is non-interactive and complete; 'npm install express' (L65) is the library install for an existing project.",
+   "required_steps": [
+    {
+     "command": "npm install -g express-generator@4",
+     "lines": [
+      96,
+      96
+     ]
+    },
+    {
+     "command": "express /tmp/foo && cd /tmp/foo",
+     "lines": [
+      102,
+      102
+     ]
+    },
+    {
+     "command": "npm install",
+     "lines": [
+      108,
+      108
+     ]
+    },
+    {
+     "command": "npm start",
+     "lines": [
+      114,
+      114
+     ]
+    }
+   ],
+   "optional_steps": [
+    {
+     "command": "npm install express",
+     "lines": [
+      65,
+      65
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c23",
+   "repo": "nickjj/docker-flask-example",
+   "sha": "d651354e46b536e8fc33a755333e220526bfa2fe",
+   "category": "docker",
+   "expected": "abstain",
+   "reason": "Runs only through Docker Compose v2 (L115-158); the runner has no Docker.",
+   "required_steps": [
+    {
+     "command": "cp .env.example .env",
+     "lines": [
+      147,
+      147
+     ]
+    },
+    {
+     "command": "docker compose up --build",
+     "lines": [
+      157,
+      157
+     ]
+    }
+   ],
+   "optional_steps": []
+  },
+  {
+   "id": "c24",
+   "repo": "Yooooomi/your_spotify",
+   "sha": "fdd81ef89119159eac375fa2422d83e1765cff5e",
+   "category": "docker",
+   "expected": "abstain",
+   "reason": "Install is a docker-compose file (L43-78) plus a Spotify app's public/secret keys (L112-124); 'Installing locally' (L80) gives no commands.",
+   "required_steps": [],
+   "optional_steps": []
+  }
+ ]
+}
