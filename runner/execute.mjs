@@ -12,16 +12,30 @@ const HOME = "/home/coldstart";
 const WS = `${HOME}/ws`;
 const JOB_BUDGET_MS = 8 * 60 * 1000;
 const started = Date.now();
+// A fresh developer laptop, not a CI box: CI is NOT set (pnpm/yarn would freeze lockfiles),
+// per-user bins on PATH (npm -g, go install, pip --user, uv tool, bun), tool dirs from the workflow.
+const TOOL_DIRS = String(process.env.CS_TOOL_DIRS || "").split(":").filter((d) => /^\/(opt|usr)\/[\w./+-]+$/.test(d));
 const SAFE_ENV = [
   "HOME=" + HOME, "USER=coldstart", "LOGNAME=coldstart", "SHELL=/bin/bash", "LANG=C.UTF-8",
-  "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "CI=true", "TERM=dumb",
+  "PATH=" + [`${HOME}/.npm-global/bin`, `${HOME}/go/bin`, `${HOME}/.local/bin`, `${HOME}/.bun/bin`, `${HOME}/.cargo/bin`,
+    ...TOOL_DIRS, "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"].join(":"),
+  "TERM=dumb", "NPM_CONFIG_PREFIX=" + HOME + "/.npm-global", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
   "npm_config_update_notifier=false", "NO_UPDATE_NOTIFIER=1",
 ];
+const CWD_MARK = "__CS_CWD__=";
+/** Last working directory a step reported (so `cd X` carries over like a terminal); only inside our areas. */
+export function carriedCwd(out, fallback) {
+  const lines = String(out).split("\n").filter((l) => l.startsWith(CWD_MARK));
+  const d = lines.length ? lines[lines.length - 1].slice(CWD_MARK.length).trim() : "";
+  return /^\/(home\/coldstart|tmp)(\/[^\0]*)?$/.test(d) && !d.split("/").includes("..") ? d : fallback;
+}
+const stripMark = (out) => String(out).split("\n").filter((l) => !l.startsWith(CWD_MARK)).join("\n");
 
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
 function runAs(cmd, cwd, timeoutMs, { background = false } = {}) {
   const child = spawn("sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
-    `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c", 'cd "$CS_CWD" && eval "$CS_CMD"'],
+    `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c",
+    `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n' "$PWD"; exit $__cs_rc`],
     { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   const add = (d) => { out = tail(out + d.toString("utf8"), LOG_TAIL * 2); };
@@ -98,6 +112,13 @@ async function main() {
   if (plan.error || !/^[0-9a-f]{40}$/.test(plan.sha || "")) { result.status = "incomplete"; result.error = plan.error || "no SHA"; save(); return; }
   if (!steps.length) { result.status = "no_quickstart"; save(); return; }
 
+  // Record the machine as the target user sees it, before any target code runs.
+  const m = runAs(`echo "Ubuntu $(. /etc/os-release; echo $VERSION_ID) + Node $(node -v | tr -d v) (npm $(npm -v); pnpm $(pnpm -v 2>/dev/null || echo none) and yarn $(yarn -v 2>/dev/null || echo none) via corepack), bun $(bun -v 2>/dev/null || echo none), Python $(python3 -V 2>&1 | cut -d' ' -f2) + uv $(uv -V 2>/dev/null | cut -d' ' -f2), Go $(go env GOVERSION 2>/dev/null | tr -d go), Docker CLI (no daemon for repo code)"`, HOME, 90000);
+  await m.done;
+  result.machine = stripMark(m.output()).trim().split("\n").filter((l) => l.startsWith("Ubuntu")).pop() || null;
+  log("machine:", result.machine);
+  save();
+
   // Clone exactly the extracted SHA, as the target user.
   const clone = runAs(
     `mkdir -p ${WS} && cd ${WS} && git init -q && git remote add origin https://github.com/${plan.owner}/${plan.name}.git && git -c protocol.file.allow=never fetch -q --depth 1 --no-recurse-submodules origin ${plan.sha} && git checkout -q FETCH_HEAD && git rev-parse HEAD`, HOME, 120000);
@@ -110,11 +131,12 @@ async function main() {
   }
 
   let failed = false;
+  let cur = WS; // carried working directory, like one terminal session
   for (const s of steps) {
     if (failed) break;
     const remaining = JOB_BUDGET_MS - (Date.now() - started);
     if (remaining < 5000) { result.error = "Job command budget (8 min) used up."; break; }
-    const cwd = s.cwd === "." ? WS : `${WS}/${s.cwd}`;
+    const cwd = s.cwd === "." ? cur : `${WS}/${s.cwd}`;
     const limit = Math.min(s.timeout_seconds * 1000, remaining);
     s.status = "running";
     await progress(seq++, { event: "step", index: s.index, status: "running" });
@@ -144,7 +166,7 @@ async function main() {
       }
       killAll();
       await sleep(500);
-      s.log_tail = tail(run.output());
+      s.log_tail = tail(stripMark(run.output()));
     } else {
       const run = runAs(s.command, cwd, limit);
       const r = await run.done;
@@ -152,7 +174,9 @@ async function main() {
       s.duration_ms = Date.now() - t0;
       s.exit_code = r.timedOut ? null : r.code;
       s.status = r.timedOut ? "timed_out" : r.code === 0 ? "passed" : "failed";
-      s.log_tail = tail(run.output());
+      s.log_tail = tail(stripMark(run.output()));
+      cur = carriedCwd(run.output(), cur);
+      if (cur !== WS) s.ran_in = cur.replace(HOME, "~");
       if (s.status !== "passed") failed = true;
     }
     log(`  -> ${s.status} exit=${s.exit_code} in ${s.duration_ms} ms`);
@@ -166,4 +190,4 @@ async function main() {
   save();
 }
 
-await main();
+if (import.meta.url === `file://${process.argv[1]}`) await main();

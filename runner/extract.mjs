@@ -5,6 +5,7 @@ import { writeFileSync, appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { prerequisitesText } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 
 const out = process.argv[2] || "plan.json";
@@ -16,12 +17,13 @@ const ghHeaders = (accept = "application/vnd.github+json") => ({
   ...(process.env.GITHUB_TOKEN ? { authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}),
 });
 
-const SYSTEM = `You turn a README's quickstart into shell steps that a fresh Ubuntu machine (Node 20+ with npm, pnpm and yarn, Python 3, Go, git; repository already cloned, current directory = repository root) should run to start the project.
-Return ONLY a JSON object: {"steps":[{"title":"...","command":"...","cwd":".","timeout_seconds":120,"kind":"command|server","ready_url":"http://127.0.0.1:PORT/"}]}
+const SYSTEM = `You turn a README's quickstart into shell steps for a fresh developer machine: Ubuntu with Node LTS + npm, pnpm and yarn (corepack), bun, Python 3 + pip + uv, Go, make, git. The repository is already cloned and the terminal starts in the repository root.
+Return ONLY a JSON object: {"prerequisites":["tools the README says you must have first"],"steps":[{"title":"...","command":"...","cwd":".","timeout_seconds":120,"kind":"command|server","ready_url":"http://127.0.0.1:PORT/"}]}
 Rules:
-- Copy commands VERBATIM from the README, in README order. NEVER add a command that is not written in the README, even if the project obviously needs it (if the README skips an install step, do NOT add one: we are testing the README as written).
-- Skip "git clone" and "cd <repo>" (already done). Skip steps needing accounts, API keys, Docker, databases or GUIs.
-- At most 6 steps. cwd is relative to the repository root.
+- Copy commands VERBATIM from the README, in README order. NEVER add or change a command (no extra flags, no --dir), even if the project obviously needs it (if the README skips an install step, do NOT add one: we are testing the README as written).
+- The steps run one after another in ONE terminal session: a "cd" carries over to the next step. Keep the README's own "mkdir X" and "cd X" lines as their own steps and leave cwd "." (only skip "git clone" and the "cd <repo>" right after it).
+- Skip steps needing accounts, API keys, Docker, databases or GUIs.
+- At most 6 steps.
 - A command that keeps running (a dev server, "npm run dev", "npm start", "python -m http.server", "flask run"...) is kind "server", must be the LAST step, and needs ready_url: the loopback URL where it serves (use the port the README or tool implies, e.g. Vite 5173, Next/CRA 3000).
 - If the README has no runnable quickstart, return {"steps":[]}.`;
 
@@ -238,6 +240,7 @@ async function main() {
     if (!rr.ok) throw new Error(`README fetch ${rr.status}`);
     const readme = await rr.text();
     plan.readme_url = `https://github.com/${m[1]}/${m[2]}/blob/${plan.sha}/README.md`;
+    plan.prereqs = prerequisitesText(readme); // rule-based; used for failure blame
     CONTEXT = `Repository: ${m[1]}/${m[2]}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`;
 
     const won = await runChain(buildChain(process.env, CONTEXT), log);
@@ -249,6 +252,8 @@ async function main() {
         ...(r.receipt_signature ? { receipt_signature: r.receipt_signature } : {}),
         ...(r.routed_model ? { routed_model: r.routed_model } : {}) };
       plan.steps = v.steps; plan.rejected.push(...v.rejected);
+      const pre = Array.isArray(r.json.prerequisites) ? r.json.prerequisites.filter((x) => typeof x === "string").slice(0, 8) : [];
+      if (pre.length) plan.prereq_hint = `Extractor read these README prerequisites: ${pre.join(", ").slice(0, 240)}`;
     }
     if (!plan.extraction.provider) {
       const v = validateSteps(markServers(ruleBased(readme, m[2]), readme));

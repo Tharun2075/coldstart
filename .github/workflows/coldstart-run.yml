@@ -86,14 +86,28 @@ jobs:
         with:
           name: plan
           path: plan
+      # Baseline = a fresh developer laptop with the common toolchains, nothing project-specific.
+      # Official setup actions (MIT/Apache); single-binary tools are copied to /usr/local/bin so
+      # the unprivileged `coldstart` user can reach them (/home/runner is closed to it).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
+      - uses: astral-sh/setup-uv@v6
       - name: Prepare isolated user and screenshot tool (before any target code)
         run: |
           sudo useradd --create-home --shell /bin/bash coldstart
-          # Baseline "clean machine" = ubuntu-latest image + the common JS package managers
-          # (the image has no pnpm; a pnpm README should not fail only for that).
-          command -v pnpm >/dev/null || sudo npm install -g --no-audit --no-fund pnpm@9 >/dev/null
-          command -v yarn >/dev/null || sudo npm install -g --no-audit --no-fund yarn >/dev/null
-          echo "baseline: node $(node -v), pnpm $(pnpm -v), yarn $(yarn -v), $(python3 -V), $(go version | cut -d' ' -f3)"
+          sudo cp "$(command -v bun)" /usr/local/bin/bun && sudo ln -sf bun /usr/local/bin/bunx
+          sudo cp "$(command -v uv)" "$(command -v uvx)" /usr/local/bin/
+          # pnpm and yarn the way Node ships them: corepack shims (no global npm installs).
+          sudo rm -f /usr/local/bin/pnpm /usr/local/bin/pnpx /usr/local/bin/yarn /usr/local/bin/yarnpkg
+          sudo "$(command -v corepack)" enable --install-directory /usr/local/bin
+          # Python from setup-python (not the distro one, which refuses pip installs under PEP 668).
+          PYDIR="$(dirname "$(command -v python3)")"
+          sudo chmod -R a+rX "$(dirname "$PYDIR")"
+          echo "CS_TOOL_DIRS=$PYDIR" >> "$GITHUB_ENV"
+          sudo -u coldstart -H env -i HOME=/home/coldstart PATH="$PYDIR:/usr/local/bin:/usr/bin:/bin" COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+            bash -c 'for t in node npm pnpm yarn bun uv python3 pip go make git docker; do echo "baseline $t: $(command -v $t) $($t --version 2>&1 | head -1)"; done'
           sudo chmod 700 /home/runner || true
           mkdir -p "$RUNNER_TEMP/cs-result" && chmod 700 "$RUNNER_TEMP/cs-result"
           # Screenshot tool lives outside the runner's home so `coldstart` can run it.
