@@ -1,2 +1,3 @@
-eval/cache/
-eval/raw/
+cache/
+raw/
+runs-smoke.jsonl

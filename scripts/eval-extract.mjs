@@ -1,0 +1,117 @@
+// README-extraction benchmark harness (eval/README.md). Arms: rules, Prune one-pass, Prune draft +
+// coverage pass; each Prune arm runs twice on identical input (cache miss vs hit).
+// Usage: PRUNE_API_KEY=... node scripts/eval-extract.mjs [--check] [--only c01,c02] [--runs 2]
+// Writes one JSON line per call to eval/runs.jsonl. Never prints or stores the key or receipt values.
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildChain, runChain, ruleBased, truncateReadme, onlyFromReadme, guessPort } from "../runner/extract.mjs";
+import { validateSteps } from "../runner/lib.mjs";
+import { coveragePass, pruneMeta } from "../runner/coverage.mjs";
+import { EVAL, loadLabels, readmeAt, checkLabels, sha256 } from "./eval-lib.mjs";
+
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const MODEL = process.env.PRUNE_MODEL || "gemini-3.5-flash-lite";
+const RUNS = Number(arg("--runs", "2"));
+const GAP_MS = 4000; // at most one Prune call every 4 s
+const OUT = join(EVAL, "runs.jsonl");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+class BillingStop extends Error {}
+let last = 0, STOP = null; // STOP: set when Prune asks for billing (runChain/coveragePass swallow errors)
+const stopCheck = () => { if (STOP) throw new BillingStop(STOP); };
+async function gate() { const w = last + GAP_MS - Date.now(); if (w > 0) await sleep(w); last = Date.now(); }
+
+/** fetch wrapper: throttles, keeps the raw status/headers/body of the last call, stops on billing. */
+function recorder() {
+  const rec = { status: null, headers: null, body: null, ms: null };
+  const f = async (url, init) => {
+    await gate();
+    const t = Date.now(); // latency excludes the throttle wait
+    const r = await fetch(url, init);
+    rec.status = r.status; rec.headers = r.headers;
+    const text = await r.clone().text();
+    rec.ms = Date.now() - t;
+    try { rec.body = JSON.parse(text); } catch { rec.body = null; }
+    if (r.status === 402 || (!r.ok && /billing|payment|upgrade|credit/i.test(text)))
+      throw new Error(STOP = `Prune asked for billing (HTTP ${r.status}); stopping, zero-spend rule`);
+    return r;
+  };
+  return { rec, f };
+}
+
+/** Retry on HTTP 429 with backoff 8/16/32/64 s. */
+async function with429(fn, isLimited) {
+  for (let i = 0; ; i++) {
+    const out = await fn();
+    if (!isLimited(out) || i >= 4) return out;
+    const wait = 8000 * 2 ** i;
+    console.error(`  429, retry in ${wait / 1000}s`);
+    await sleep(wait);
+  }
+}
+
+/** Production keeps only README-verbatim steps that pass validateSteps; server steps get a loopback URL. */
+function accept(steps, readme) {
+  const rejected = [];
+  const kept = onlyFromReadme(steps, readme, rejected).map((s) =>
+    s?.kind === "server" && !s.ready_url ? { ...s, ready_url: `http://127.0.0.1:${guessPort(readme, s.command)}/` } : s);
+  const v = validateSteps(kept);
+  return { steps: v.steps, rejected: [...rejected, ...v.rejected] };
+}
+
+const write = (o) => appendFileSync(OUT, JSON.stringify(o) + "\n");
+
+async function main() {
+  const labels = loadLabels();
+  const problems = await checkLabels(labels);
+  if (problems.length) { console.error(problems.join("\n")); process.exit(2); }
+  if (process.argv.includes("--check")) { console.log(`labels OK: ${labels.cases.length} cases, every span checked`); return; }
+  if (!process.env.PRUNE_API_KEY) { console.error("PRUNE_API_KEY not set"); process.exit(2); }
+  const only = arg("--only", "") ? new Set(arg("--only").split(",")) : null;
+  const tag = new Date().toISOString();
+  const env = { PRUNE_API_KEY: process.env.PRUNE_API_KEY, PRUNE_MODEL: MODEL, PRUNE_BASE_URL: "https://api.withprune.com/v1" };
+  writeFileSync(join(EVAL, "last-run.txt"), `${tag}\n`);
+
+  for (const c of labels.cases) {
+    if (only && !only.has(c.id)) continue;
+    const readme = await readmeAt(c.repo, c.sha);
+    const base = { tag, case_id: c.id, repo: c.repo, sha: c.sha, readme_sha256: sha256(readme), model: MODEL };
+    const name = c.repo.split("/")[1];
+    console.log(`${c.id} ${c.repo}`);
+
+    const t0 = Date.now();
+    const rules = accept(ruleBased(readme, name), readme);
+    write({ ...base, arm: "rules", run: 1, latency_ms: Date.now() - t0, plan: rules.steps.map((s) => s.command),
+            verdict: rules.steps.length ? "plan" : "abstain", rejected: rules.rejected });
+
+    const context = `Repository: ${c.repo}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`; // as extract.mjs main()
+    for (let run = 1; run <= RUNS; run++) {
+      // (b) one-pass draft through the production chain (Prune only).
+      const d = recorder();
+      const t1 = Date.now();
+      const won = await with429(() => runChain(buildChain(env, context, d.f)), () => d.rec.status === 429);
+      const draftMs = Date.now() - t1;
+      stopCheck();
+      const draft = won.name ? accept(won.r.json.steps, readme) : { steps: [], rejected: [] };
+      write({ ...base, arm: "prune_one_pass", run, latency_ms: d.rec.ms, wall_ms: draftMs, http_status: d.rec.status,
+              ...pruneMeta(d.rec.body, d.rec.headers), plan: draft.steps.map((s) => s.command),
+              verdict: draft.steps.length ? "plan" : "abstain", rejected: draft.rejected,
+              attempts: won.attempts, error: won.name ? null : (won.attempts.at(-1)?.outcome ?? "no answer") });
+
+      // (c) coverage pass on that draft; the fixed rule in coverage.mjs decides plan vs abstain.
+      const k = recorder();
+      const cov = await with429(() => coveragePass(env, c.repo, readme, draft.steps, k.f), (o) => o.meta.status === 429);
+      stopCheck();
+      write({ ...base, arm: "prune_coverage", run, http_status: cov.meta.status,
+              ...cov.meta, latency_ms: k.rec.ms, draft_latency_ms: d.rec.ms,
+              plan: cov.verdict === "plan" ? draft.steps.map((s) => s.command) : [], draft_plan: draft.steps.map((s) => s.command),
+              verdict: cov.verdict, reasons: cov.reasons, report: cov.report });
+      console.log(`  run${run}: draft ${draft.steps.length} steps (${d.rec.status}, hit=${pruneMeta(d.rec.body, d.rec.headers).cache_hit}) | coverage ${cov.verdict} (hit=${cov.meta.cache_hit})`);
+    }
+  }
+}
+
+main().catch((e) => {
+  if (e instanceof BillingStop) { console.error(`BLOCKED: ${e.message}`); process.exit(3); }
+  console.error(e); process.exit(1);
+});
