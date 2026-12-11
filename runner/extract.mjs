@@ -75,6 +75,7 @@ export function replyText(b) {
 // Provider calls take an injectable fetch so the chain order is unit-tested without network.
 // No retries: a 429/5xx or timeout falls through to the next provider at once.
 async function openAiCompat(f, name, base, key, model, context, ms) {
+  const t0 = Date.now();
   const r = await f(`${base}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
@@ -87,7 +88,9 @@ async function openAiCompat(f, name, base, key, model, context, ms) {
   const text = replyText(b);
   const meta = b.prune_metadata ?? {};
   return { json: firstJsonObject(text), model: b.model || b.modelVersion || meta.receipt_model || model,
-           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? null };
+           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? null,
+           cache_hit: typeof meta.cache_hit === "boolean" ? meta.cache_hit : null,
+           gateway_provider: typeof meta.provider === "string" ? meta.provider : null, latency_ms: Date.now() - t0 };
 }
 
 async function claude(f, env, context) {
@@ -252,7 +255,8 @@ async function main() {
       const v = validateSteps(markServers(onlyFromReadme(r.json.steps, readme, plan.rejected), readme));
       plan.extraction = { ...plan.extraction, provider: won.name, model: r.model,
         ...(r.receipt_signature ? { receipt_signature: r.receipt_signature } : {}),
-        ...(r.routed_model ? { routed_model: r.routed_model } : {}) };
+        ...(r.routed_model ? { routed_model: r.routed_model } : {}),
+        ...(won.name === "prune" ? { cache_hit: r.cache_hit, gateway_provider: r.gateway_provider, latency_ms: r.latency_ms } : {}) };
       plan.steps = v.steps; plan.rejected.push(...v.rejected);
       const pre = Array.isArray(r.json.prerequisites) ? r.json.prerequisites.filter((x) => typeof x === "string").slice(0, 8) : [];
       if (pre.length) plan.prereq_hint = `Extractor read these README prerequisites: ${pre.join(", ").slice(0, 240)}`;
@@ -276,7 +280,9 @@ async function main() {
   if (plan.sha) {
     await progress(1, { event: "running", source_sha: plan.sha, commit_date: plan.commit_date, checks: plan.checks,
       extraction: { provider: plan.extraction.provider, model: plan.extraction.model,
-        receipt_signature: plan.extraction.receipt_signature ?? null, routed_model: plan.extraction.routed_model ?? null },
+        receipt_signature: plan.extraction.receipt_signature ?? null, routed_model: plan.extraction.routed_model ?? null,
+        cache_hit: plan.extraction.cache_hit ?? null, gateway_provider: plan.extraction.gateway_provider ?? null,
+        latency_ms: plan.extraction.latency_ms ?? null },
       steps: plan.steps.map(({ title, command, cwd, kind, ready_url }) => ({ title, command, cwd, kind, ready_url })) }, "coldstart");
   }
 }

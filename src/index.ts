@@ -375,7 +375,9 @@ async function progress(req: Request, env: Env, id: string) {
     if (!/^[0-9a-f]{40}$/.test(String(ev.source_sha))) return json({ error: "bad source_sha" }, 400);
     const x = ev.extraction ?? {};
     ev.extraction = { provider: str(x.provider, 60), model: str(x.model, 120),
-      receipt_signature: str(x.receipt_signature, 600), routed_model: str(x.routed_model, 120) };
+      receipt_signature: str(x.receipt_signature, 600), routed_model: str(x.routed_model, 120),
+      cache_hit: typeof x.cache_hit === "boolean" ? x.cache_hit : null, gateway_provider: str(x.gateway_provider, 40),
+      latency_ms: Number.isFinite(x.latency_ms) ? Math.round(x.latency_ms) : null };
     ev.commit_date = str(ev.commit_date, 40);
     ev.checks = ev.checks ?? null; // typed by sanitizeChecks in the store
     ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url }) =>

@@ -53,6 +53,9 @@ export function buildFinal(plan, result, env = {}) {
     status, source_sha: plan?.sha ?? null, commit_date: plan?.commit_date ?? null, checks: plan?.checks ?? null,
     extraction: plan ? { provider: plan.extraction?.provider ?? null, model: plan.extraction?.model ?? null,
       receipt_signature: plan.extraction?.receipt_signature ?? null, routed_model: plan.extraction?.routed_model ?? null,
+      cache_hit: typeof plan.extraction?.cache_hit === "boolean" ? plan.extraction.cache_hit : null,
+      gateway_provider: typeof plan.extraction?.gateway_provider === "string" ? plan.extraction.gateway_provider.slice(0, 40) : null,
+      latency_ms: Number.isFinite(plan.extraction?.latency_ms) ? Math.round(plan.extraction.latency_ms) : null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };

@@ -46,6 +46,7 @@ function verdict(p) {
   const ex = p.extraction;
   if (ex && ex.provider) add("Steps extracted by", providerLine(ex));
   if (p.machine) add("Machine", p.machine);
+  if (ex && ex.provider === "prune") add("Prune receipt", pruneReceipt(ex));
   if (p.run_url) add("Runner log", el("a", { href: p.run_url, rel: "noopener", text: "GitHub Actions run" }));
   sec.append(dl);
   return sec;
@@ -63,6 +64,15 @@ function providerLine(ex) {
     if (ex.receipt_signature) t += `, receipt signature: ${String(ex.receipt_signature).slice(0, 12)}…`;
   }
   return t;
+}
+
+/** Prune receipt: what the gateway returned for this extraction (text only). */
+function pruneReceipt(ex) {
+  const parts = [`provider ${ex.gateway_provider || "unknown"}`, `model ${ex.routed_model || ex.model || "unknown"}`,
+    `cache_hit ${ex.cache_hit === true ? "yes" : ex.cache_hit === false ? "no" : "not reported"}`];
+  if (ex.receipt_signature) parts.push(`receipt_signature ${String(ex.receipt_signature).slice(0, 16)}…`);
+  if (Number.isFinite(ex.latency_ms)) parts.push(`latency ${ex.latency_ms} ms`);
+  return parts.join(" · ");
 }
 
 function typeInto(node, text) {

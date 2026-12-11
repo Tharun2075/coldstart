@@ -105,7 +105,7 @@ export const blameOf = (ff: any): Blame | null => (BLAMES.includes(ff?.blame) ? 
 
 /** Honest counts for the landing page: an environment fault (ours) is never counted against the repo.
  *  Runner problems = failures we blame on our runner + runs that ended incomplete. */
-export function galleryCounts(rows: { status?: string; started_cold: string | null; first_failure?: any }[]) {
+export function galleryCounts(rows: { status?: string; started_cold: string | null; first_failure?: any; provider?: string | null }[]) {
   const failed = rows.filter((r) => r.started_cold === "no");
   const by = (b: Blame) => failed.filter((r) => blameOf(r.first_failure) === b).length;
   return { total: rows.length, started_cold: rows.filter((r) => r.started_cold === "yes").length,
@@ -114,7 +114,8 @@ export function galleryCounts(rows: { status?: string; started_cold: string | nu
     runner_problem: by("environment") + rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no" && r.status !== "no_quickstart").length,
     no_quickstart: rows.filter((r) => r.status === "no_quickstart").length,
     failed_cold: failed.length,
-    incomplete: rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no").length };
+    incomplete: rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no").length,
+    answered_by_prune: rows.filter((r) => r.provider === "prune").length };
 }
 
 /** Fueler proof-of-work export for one finished card. Text only; ColdStart never posts to Fueler. */

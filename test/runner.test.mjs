@@ -71,3 +71,14 @@ test("provider chain: Prune answering 'no steps' asks Claude next; all empty kee
   const e = await runChain(buildChain({ PRUNE_API_KEY: "k" }, "ctx", g));
   assert.equal(e.name, "prune"); assert.equal(e.r.json.steps.length, 0);
 });
+
+test("prune receipt fields: cache_hit, gateway provider and latency are kept from prune_metadata", async () => {
+  const body = { model: "gemini-3.5-flash-lite", choices: [{ message: { content: '{"steps":[{"title":"i","command":"npm i"}]}' } }],
+    prune_metadata: { cache_hit: true, provider: "gemini", receipt_signature: "sig123", routed_model: "gemini-3.5-flash-lite" } };
+  const r = await runChain(buildChain({ PRUNE_API_KEY: "k", PRUNE_MODEL: "gemini-3.5-flash-lite" }, "ctx",
+    async () => new Response(JSON.stringify(body), { status: 200 })));
+  assert.equal(r.name, "prune");
+  assert.equal(r.r.cache_hit, true);
+  assert.equal(r.r.gateway_provider, "gemini");
+  assert.ok(Number.isFinite(r.r.latency_ms));
+});

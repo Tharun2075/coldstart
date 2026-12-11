@@ -105,7 +105,7 @@ document.querySelectorAll(".filter").forEach((b) => b.addEventListener("click", 
     const g = await r.json();
     gRows = Array.isArray(g.rows) ? g.rows : [];
     const c = g.counts || {};
-    gCount.textContent = gRows.length ? `${c.started_cold} of ${c.total} started cold · ${c.readme_problem ?? c.failed_cold} README problem · ${c.needs_tool ?? 0} need an extra tool · ${c.runner_problem ?? c.incomplete} runner problem (ours, not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.` : "";
+    gCount.textContent = gRows.length ? `${c.started_cold} of ${c.total} started cold · ${c.readme_problem ?? c.failed_cold} README problem · ${c.needs_tool ?? 0} need an extra tool · ${c.runner_problem ?? c.incomplete} runner problem (ours, not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.${c.answered_by_prune != null ? ` README steps read by Prune in ${c.answered_by_prune} of ${c.total} runs.` : ""}` : "";
     const m = gRows.map((r) => r.machine).find(Boolean);
     if (m) gMachine.textContent = `Machine for every run: ${m}. Nothing project-specific is preinstalled.`;
     renderGallery();
