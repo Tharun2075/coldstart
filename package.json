@@ -5,7 +5,8 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/*.test.ts\" \"test/*.test.mjs\""
+    "test": "node --test \"test/*.test.ts\" \"test/*.test.mjs\"",
+    "brand-check": "node scripts/brand-check.mjs"
   },
   "repository": {
     "type": "git",
