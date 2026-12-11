@@ -59,8 +59,9 @@ Output raw JSON only: no markdown fence, no prose.`;
 }
 
 export const COVERAGE_SYSTEM_V2 = coverageSystemV2();
-/** Prompt in use: v2 unless env.COVERAGE_PROMPT === "v1" (see eval/RESULTS.md for the held-out check). */
-export const COVERAGE_SYSTEM = COVERAGE_SYSTEM_V2;
+/** Prompt in use: v1 unless env.COVERAGE_PROMPT === "v2". v2 tied v1 on exact plans on the 8 held-out READMEs but
+ *  raised false README-blame risk (0/4 -> 1/4; 1/12 -> 3/12 on the 24), the costliest error, so v1 stays (eval/RESULTS.md). */
+export const COVERAGE_SYSTEM = COVERAGE_SYSTEM_V1;
 export const coverageSystemFor = (v) => (v === "v1" ? COVERAGE_SYSTEM_V1 : COVERAGE_SYSTEM_V2);
 
 /** Full README with line numbers (spans must point at real lines), plus the draft. ~60K chars max. */
@@ -92,17 +93,36 @@ export function decideCoverage(report) {
 
 /** One coverage call through an OpenAI-compatible gateway (Prune). Injectable fetch for tests.
  *  Returns { verdict, reasons, report, meta } and never throws: a failed call abstains. */
+/** Prune dashboard attribution: per-feature spend and per-run sessions (no secrets in either). */
+export const pruneHeaders = (env, feature) => ({ "x-prune-feature-id": feature,
+  ...(env.JOB_ID && /^[\w-]{1,64}$/.test(env.JOB_ID) ? { "x-prune-session-id": env.JOB_ID } : {}) });
+
+/** Deterministic working-directory rule (the eleventy card 2jkyapny2v2c served an empty folder): a plan that makes a
+ *  new folder and cds into it, then installs/serves there, is not a test of the cloned repository. */
+export function freshDirProblem(steps) {
+  const made = new Set();
+  const parts = (steps ?? []).flatMap((s) => String(s?.command ?? "").split(/\s*(?:&&|;)\s*/)).map((x) => x.trim()).filter(Boolean);
+  for (let i = 0; i < parts.length; i++) {
+    const mk = /^mkdir\s+(?:-p\s+)?["']?([\w.-]+)["']?$/.exec(parts[i]);
+    if (mk) { made.add(mk[1].replace(/\/$/, "")); continue; }
+    const cd = /^cd\s+["']?([\w.-]+)\/?["']?$/.exec(parts[i]);
+    if (cd && made.has(cd[1]) && i < parts.length - 1)
+      return `working directory: the plan creates a new empty folder '${cd[1]}' and runs '${parts[i + 1].slice(0, 80)}' inside it instead of the cloned repository`;
+  }
+  return null;
+}
+
 export async function coveragePass(env, repo, readme, draftSteps, f = fetch) {
   const base = env.PRUNE_BASE_URL || "https://api.withprune.com/v1";
   const model = env.PRUNE_MODEL || "auto";
   const t0 = Date.now();
-  const prompt_version = env.COVERAGE_PROMPT === "v1" ? "v1" : "v2";
+  const prompt_version = env.COVERAGE_PROMPT === "v2" ? "v2" : "v1";
   const meta = { prompt_version, status: null, latency_ms: null, ...pruneMeta(null), error: null };
   if (!draftSteps?.length) return { verdict: "abstain", reasons: ["empty draft"], report: null, meta: { ...meta, error: "skipped: empty draft" } };
   try {
     const r = await f(`${base}/chat/completions`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${env.PRUNE_API_KEY}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.PRUNE_API_KEY}`, ...pruneHeaders(env, "coldstart-coverage") },
       body: JSON.stringify({ model, temperature: 0, max_tokens: 1500,
         messages: [{ role: "system", content: coverageSystemFor(prompt_version) }, { role: "user", content: coverageContext(repo, readme, draftSteps) }] }),
       signal: AbortSignal.timeout(Number(env.COVERAGE_TIMEOUT_MS) || 45000),

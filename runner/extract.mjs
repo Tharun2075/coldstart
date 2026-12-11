@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
-import { coveragePass } from "./coverage.mjs";
+import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -75,15 +75,24 @@ export function replyText(b) {
 
 // Provider calls take an injectable fetch so the chain order is unit-tested without network.
 // No retries: a 429/5xx or timeout falls through to the next provider at once.
-async function openAiCompat(f, name, base, key, model, context, ms) {
+/** Card text when Prune Shield refuses the README (the README is untrusted input). Same string in src/validate.ts. */
+export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt injection)";
+
+async function openAiCompat(f, name, base, key, model, context, ms, extraHeaders = {}) {
   const t0 = Date.now();
   const r = await f(`${base}/chat/completions`, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}`, ...extraHeaders },
     body: JSON.stringify({ model, temperature: 0, max_tokens: 1500,
       messages: [{ role: "system", content: SYSTEM }, { role: "user", content: context }] }),
     signal: AbortSignal.timeout(ms),
   });
+  if (name === "prune" && r.status === 403) {
+    const t = await r.text().catch(() => "");
+    // Shield's injection rail answers JSON with code prompt_injection; stop, never hand that README to another model.
+    if (/prompt_injection/i.test(t)) throw Object.assign(new Error("Prune Shield blocked the README (HTTP 403 prompt_injection)"), { shield: "prompt_injection" });
+    throw new Error(`${name} HTTP 403${/<title>\s*Blocked/i.test(t) ? " (gateway firewall page)" : ""}`);
+  }
   if (!r.ok) throw new Error(`${name} HTTP ${r.status}`);
   const b = await r.json();
   const text = replyText(b);
@@ -115,7 +124,7 @@ async function claude(f, env, context) {
 /** Ordered provider chain: Prune (if PRUNE_API_KEY) -> Featherless (key + model) -> Claude. */
 export function buildChain(env, context, f = fetch) {
   const chain = [];
-  if (env.PRUNE_API_KEY) chain.push(["prune", () => openAiCompat(f, "prune", env.PRUNE_BASE_URL || "https://api.withprune.com/v1", env.PRUNE_API_KEY, env.PRUNE_MODEL || "auto", context, 25000)]);
+  if (env.PRUNE_API_KEY) chain.push(["prune", () => openAiCompat(f, "prune", env.PRUNE_BASE_URL || "https://api.withprune.com/v1", env.PRUNE_API_KEY, env.PRUNE_MODEL || "auto", context, 25000, pruneHeaders(env, "coldstart-extract"))]);
   if (env.FEATHERLESS_API_KEY && env.FEATHERLESS_MODEL) chain.push(["featherless", () => openAiCompat(f, "featherless", "https://api.featherless.ai/v1", env.FEATHERLESS_API_KEY, env.FEATHERLESS_MODEL, context, 45000)]);
   if (env.ANTHROPIC_API_KEY) chain.push(["claude", () => claude(f, env, context)]);
   return chain;
@@ -140,6 +149,7 @@ export async function runChain(chain, log = () => {}) {
     } catch (e) {
       attempts.push({ provider: name, outcome: String(e.message).slice(0, 200) });
       log(`provider ${name} failed: ${e.message}`);
+      if (e.shield) return { name: null, r: null, attempts, shield: e.shield }; // no fall-through on a Shield block
     }
   }
   return empty ? { ...empty, attempts } : { name: null, r: null, attempts };
@@ -202,13 +212,21 @@ let CONTEXT = "";
 export async function coverageFor(env, provider, repo, readme, steps, f = fetch) {
   const skipped = (why) => ({ verdict: "skipped", prompt_version: null, reasons: [`coverage check skipped: ${why}`],
     latency_ms: null, cache_hit: null, receipt_present: false, model: null, cost_usd: null });
-  if (provider !== "prune" || !env.PRUNE_API_KEY) return skipped("Prune was unavailable, so the plan was not checked against the full README");
   if (!steps?.length) return skipped("no steps to check");
+  const dir = freshDirProblem(steps); // fixed rule, no model call: always applies
+  if (provider !== "prune" || !env.PRUNE_API_KEY) {
+    const s = skipped("Prune was unavailable, so the plan was not checked against the full README");
+    return dir ? { ...s, verdict: "incomplete", reasons: [dir, ...s.reasons] } : s;
+  }
   const c = await coveragePass(env, repo, readme, steps, f);
   const m = c.meta ?? {};
-  if (m.error) return { ...skipped(`the coverage call failed (${String(m.error).slice(0, 120)})`), latency_ms: m.latency_ms ?? null };
-  return { verdict: c.verdict === "plan" ? "complete" : "incomplete", prompt_version: m.prompt_version ?? null,
-    reasons: c.reasons.slice(0, 6).map((r) => String(r).slice(0, 240)), latency_ms: m.latency_ms ?? null,
+  if (m.error) {
+    const s = { ...skipped(`the coverage call failed (${String(m.error).slice(0, 120)})`), latency_ms: m.latency_ms ?? null };
+    return dir ? { ...s, verdict: "incomplete", reasons: [dir, ...s.reasons] } : s;
+  }
+  const reasons = [...(dir ? [dir] : []), ...c.reasons];
+  return { verdict: c.verdict === "plan" && !dir ? "complete" : "incomplete", prompt_version: m.prompt_version ?? null,
+    reasons: reasons.slice(0, 6).map((r) => String(r).slice(0, 240)), latency_ms: m.latency_ms ?? null,
     cache_hit: typeof m.cache_hit === "boolean" ? m.cache_hit : null, receipt_present: m.receipt_present === true,
     model: m.served_model ?? env.PRUNE_MODEL ?? null, cost_usd: typeof m.cost_with_prune_usd === "number" ? m.cost_with_prune_usd : null };
 }
@@ -282,7 +300,8 @@ async function main() {
       const pre = Array.isArray(r.json.prerequisites) ? r.json.prerequisites.filter((x) => typeof x === "string").slice(0, 8) : [];
       if (pre.length) plan.prereq_hint = `Extractor read these README prerequisites: ${pre.join(", ").slice(0, 240)}`;
     }
-    if (!plan.extraction.provider) {
+    if (won.shield) plan.shield_block = { code: won.shield, reason: SHIELD_REASON };
+    if (!plan.extraction.provider && !won.shield) {
       const v = validateSteps(markServers(ruleBased(readme, m[2]), readme));
       plan.extraction.provider = "rule-based extractor";
       plan.extraction.model = null;

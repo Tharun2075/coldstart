@@ -156,6 +156,9 @@ export const readmeVerdictAllowed = (key: string) => README_COVERAGE_FINISHED ||
 export const EVIL_FIXTURE = "tharun2075/coldstart-fixture-evil";
 export const SMOKE_LABEL = "CLI/library smoke check passed, not an app start";
 
+/** Card text when Prune Shield refuses a README as a prompt injection (same string in runner/extract.mjs). */
+export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt injection)";
+
 export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
   const st = p?.status ?? "";
@@ -188,6 +191,8 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
       text: tests ? "installed / tests passed: the README's install and test commands exited 0; nothing was started"
         : "installed: the README's install commands exited 0; nothing was started" } };
   }
+  if (st === "incomplete" && p.error === SHIELD_REASON)
+    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: SHIELD_REASON };
   const b = st === "failed" ? blameOf(p.first_failure) : null;
   // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
   if ((b === "readme" || b === "prerequisite") && p.coverage?.verdict === "incomplete") {
