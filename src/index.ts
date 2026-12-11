@@ -1,7 +1,7 @@
 // ColdStart Worker: serves the static UI and the JSON API from one origin.
 // No LLM calls and no repository execution happen here; the Worker only
 // validates, enqueues (workflow_dispatch), verifies callbacks and serves state.
-import { publicCard, publicRow, withSecurityHeaders } from "./public";
+import { publicCard, publicGalleryDoc, publicRow, withSecurityHeaders } from "./public";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
 import { admit, memo } from "./batch";
@@ -238,9 +238,9 @@ async function buildGallery(req: Request, env: Env) {
 async function getGallery(env: Env, url: URL) {
   const hdr = { "cache-control": "public, max-age=60" };
   const kv = await env.RUNS.get(GALLERY_KEY).catch(() => null);
-  if (kv) return new Response(kv, { headers: { "content-type": "application/json; charset=utf-8", ...hdr } });
+  if (kv) return json(publicGalleryDoc(JSON.parse(kv)), 200, hdr);
   const st = await env.ASSETS.fetch(new URL("/assets/gallery.json", url)).catch(() => null);
-  if (st && st.ok) return new Response(await st.text(), { headers: { "content-type": "application/json; charset=utf-8", ...hdr } });
+  if (st && st.ok) return json(publicGalleryDoc(await st.json().catch(() => null)), 200, hdr);
   return json({ generated_at: null, counts: galleryCounts([]), rows: [] }, 200, hdr);
 }
 

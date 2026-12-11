@@ -76,6 +76,18 @@ export function publicRow(p: any, ahead = 0) {
   };
 }
 
+/** Keys a gallery row may carry; a stored KV document written before the allowlist is cut down to these on read. */
+export const PUBLIC_ROW_KEYS = ["job_id", "repo", "repo_url", "sha", "status", "outcome", "started_cold", "proof", "verdict_reason", "ahead",
+  "first_failure", "steps", "commits", "license", "quickstart", "provider", "has_screenshot", "updated_at"] as const;
+export function publicGalleryDoc(doc: any) {
+  const rows = (Array.isArray(doc?.rows) ? doc.rows : []).map((r: any) => {
+    const o: Record<string, unknown> = {};
+    for (const k of PUBLIC_ROW_KEYS) if (r?.[k] !== undefined) o[k] = r[k];
+    return o;
+  });
+  return { generated_at: doc?.generated_at ?? null, counts: doc?.counts ?? null, rows };
+}
+
 // Google Fonts is the one outside origin (brand typefaces); no inline script or style anywhere.
 export const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' https://fonts.googleapis.com",

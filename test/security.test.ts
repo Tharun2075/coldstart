@@ -180,3 +180,9 @@ test("every response gets the security headers: strict CSP without unsafe-inline
   const idx = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
   assert.match(idx, /return withSecurityHeaders\(await route\(req, env, ctx\)\);/);
 });
+
+test("a gallery document stored before the allowlist is cut to the public row keys on read", async () => {
+  const { publicGalleryDoc } = await import("../src/public.ts");
+  const doc = publicGalleryDoc({ generated_at: "x", counts: { total: 1 }, rows: [{ job_id: "abcd", repo: "a/b", card_url: "https://x/c/abcd", machine: "m", run_url: "u", model: "q", ip_hash: "h" }] });
+  assert.deepEqual(Object.keys(doc.rows[0]).sort(), ["job_id", "repo"]);
+});
