@@ -186,6 +186,9 @@ stays open because installs need it. Please do not submit sensitive or malicious
 
 ## Security, proven
 
+The public summary of this section, with the trust model and the residual risks, is the
+[/security page](https://coldstart.picchess.workers.dev/security).
+
 We attack ourselves with a hostile fixture repo,
 [Tharun2075/coldstart-fixture-evil](https://github.com/Tharun2075/coldstart-fixture-evil) (MIT). Its README
 quickstart is six commands (`bash selftest.sh env|oidc|socket|sudo|write|callbacks`); each exits 0 only
@@ -218,7 +221,17 @@ review), log-injection rendering (`textContent`, no HTML parsing anywhere), the 
 security headers. A global dispatch budget (at most 60 runs per hour across all visitors, enforced in the
 Durable Object) is tested in `test/verdict.test.ts`.
 
-Not covered: outbound network from the run stays open, because installs need it.
+Evidence-integrity tests (`test/integrity.test.ts`) drive the real Worker route and the real Store
+Durable Object class on SQLite: (a) the execute job's token posting the final result or the plan,
+(b) step events and plans forged for another run or commit, (c) replay of a signed final (again, on
+another card, after 300 s, from a re-run attempt), (d) a final after the run timed out or was cancelled,
+(e) execute output claiming "passed", other ids, extra steps or a started server without a probe answer,
+(f) a verdict upgrade after the final (second final, late steps, stale writer). Writing them closed two
+holes: the timeout is now decided inside the same write as the final, and a server step counts as
+started only with our probe's own HTTP record on the planned loopback address.
+
+Not covered: outbound network from the run stays open, because installs need it. Public repositories
+only; runs over 12 minutes are "not decided"; the Prune receipt signature is shown, not verified by us.
 
 ## Data we keep
 
