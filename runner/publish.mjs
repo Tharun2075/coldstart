@@ -3,6 +3,7 @@
 // job produced nothing, synthesise an honest "incomplete" result.
 import { createHmac } from "node:crypto";
 import { decideBlame } from "./blame.mjs";
+import { SHIELD_REASON } from "./extract.mjs";
 import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
@@ -47,6 +48,7 @@ export function buildFinal(plan, result, env = {}) {
   });
   let status, error = null;
   if (!plan) { status = "incomplete"; error = `Extraction job did not finish (${env.EXTRACT_RESULT || "unknown"}).`; }
+  else if (plan.shield_block) { status = "incomplete"; error = SHIELD_REASON; } // grey: never README blame, never "no quickstart"
   else if (plan.error) { status = plan.error.includes("README") ? "no_quickstart" : "incomplete"; error = plan.error; }
   else if (!planned.length) { status = "no_quickstart"; error = "No runnable quickstart commands were found in the README."; }
   else if (!result) { status = "incomplete"; error = `Execute job produced no result (${env.EXECUTE_RESULT || "unknown"}).`; }
@@ -74,7 +76,10 @@ export function buildFinal(plan, result, env = {}) {
       cache_hit: typeof plan.extraction?.cache_hit === "boolean" ? plan.extraction.cache_hit : null,
       gateway_provider: typeof plan.extraction?.gateway_provider === "string" ? plan.extraction.gateway_provider.slice(0, 40) : null,
       latency_ms: Number.isFinite(plan.extraction?.latency_ms) ? Math.round(plan.extraction.latency_ms) : null,
+      cost_usd: Number.isFinite(plan.extraction?.cost_usd) ? plan.extraction.cost_usd : null,
+      cost_without_prune_usd: Number.isFinite(plan.extraction?.cost_without_prune_usd) ? plan.extraction.cost_without_prune_usd : null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
+    coverage: plan?.coverage && typeof plan.coverage === "object" ? plan.coverage : null,
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.

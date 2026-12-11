@@ -4,7 +4,7 @@
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
 import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDispatch } from "./db";
-import { cleanStepEvent, finalBindingError, sanitizeChecks, verdictOf, TERMINAL } from "./validate";
+import { cleanStepEvent, finalBindingError, sanitizeChecks, sanitizeCoverage, verdictOf, TERMINAL } from "./validate";
 export { TERMINAL };
 
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
@@ -23,6 +23,7 @@ export interface Payload {
   state_version: number;
   repo: { url: string; owner: string; name: string; sha: string | null; commit_date: string | null };
   extraction: Record<string, unknown> | null;
+  coverage?: ReturnType<typeof sanitizeCoverage>;
   window: { start: string; end: string };
   checks: ReturnType<typeof sanitizeChecks>;
   batch_id: string | null;
@@ -268,6 +269,7 @@ export class Store extends DurableObject {
         p.status = "running";
         p.repo.sha = ev.source_sha; p.repo.commit_date = ev.commit_date ?? null;
         p.extraction = ev.extraction;
+        p.coverage = sanitizeCoverage(ev.coverage);
         p.checks = sanitizeChecks(ev.checks);
         p.steps = (ev.steps ?? []).map((s: any, i: number) => ({ ...s, index: i, status: "pending" }));
         const key = `${row.repo_key}@${ev.source_sha}`;
@@ -308,6 +310,7 @@ export class Store extends DurableObject {
       p.repo.sha = f.source_sha ?? p.repo.sha;
       p.repo.commit_date = f.commit_date ?? p.repo.commit_date;
       p.extraction = f.extraction ?? p.extraction;
+      p.coverage = f.coverage !== undefined ? sanitizeCoverage(f.coverage) : (p.coverage ?? null);
       p.checks = f.checks ? sanitizeChecks(f.checks) : p.checks;
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;

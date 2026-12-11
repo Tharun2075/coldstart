@@ -1,4 +1,5 @@
 // Pure validation helpers shared by the Worker and the Store (unit-tested in test/).
+import { scrubRunner } from "./scrub.ts";
 
 export const TERMINAL = ["passed", "failed", "incomplete", "no_quickstart", "error"];
 
@@ -134,13 +135,32 @@ export function commandKind(cmd: string): "install" | "test" | "neutral" | "run"
  * README verdict; any other repository's suspected README fault shows "not verified" (grey, not counted). */
 export const README_COVERAGE_FINISHED = false;
 export const README_VERDICT_REPOS = new Set(["tharun2075/coldstart-fixture", "tharun2075/coldstart-fixture-broken", "tharun2075/coldstart-fixture-evil"]);
+
+/** Prune coverage pass (runner/extract.mjs): a second Prune call checks the draft plan against the full README.
+ *  "complete" keeps the plan; "incomplete" means a failure can never be blamed on the README (not_verified, with
+ *  the coverage reasons); "skipped" means Prune was unavailable, so today's rules apply. The receipt is noted as
+ *  present only (never verified here, never copied). Numbers are what Prune reported. */
+export const COVERAGE_VERDICTS = ["complete", "incomplete", "skipped"] as const;
+export interface Coverage { verdict: (typeof COVERAGE_VERDICTS)[number]; prompt_version: string | null; reasons: string[];
+  latency_ms: number | null; cache_hit: boolean | null; receipt_present: boolean; model: string | null; cost_usd: number | null }
+const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null);
+export function sanitizeCoverage(c: any): Coverage | null {
+  if (!c || typeof c !== "object" || !COVERAGE_VERDICTS.includes(c.verdict)) return null;
+  return { verdict: c.verdict, prompt_version: str(c.prompt_version, 8),
+    reasons: (Array.isArray(c.reasons) ? c.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 6).map((r: string) => r.slice(0, 240)),
+    latency_ms: num(c.latency_ms) === null ? null : Math.round(c.latency_ms), cache_hit: typeof c.cache_hit === "boolean" ? c.cache_hit : null,
+    receipt_present: c.receipt_present === true, model: str(c.model, 120), cost_usd: num(c.cost_usd) };
+}
 const repoKey = (p: any) => `${p?.repo?.owner ?? ""}/${p?.repo?.name ?? ""}`.toLowerCase();
 /** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
 export const readmeVerdictAllowed = (key: string) => README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(String(key).toLowerCase());
 export const EVIL_FIXTURE = "tharun2075/coldstart-fixture-evil";
 export const SMOKE_LABEL = "CLI/library smoke check passed, not an app start";
 
-export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any }):
+/** Card text when Prune Shield refuses a README as a prompt injection (same string in runner/extract.mjs). */
+export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt injection)";
+
+export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
   const st = p?.status ?? "";
   if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
@@ -172,7 +192,16 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
       text: tests ? "installed / tests passed: the README's install and test commands exited 0; nothing was started"
         : "installed: the README's install commands exited 0; nothing was started" } };
   }
+  if (st === "incomplete" && p.error === SHIELD_REASON)
+    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: SHIELD_REASON };
   const b = st === "failed" ? blameOf(p.first_failure) : null;
+  // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
+  // On any failed run an incomplete coverage result is grey not_verified (it never touches a passing run).
+  if (st === "failed" && p.coverage?.verdict === "incomplete") {
+    const why = (Array.isArray(p.coverage.reasons) ? p.coverage.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 3).join("; ");
+    return { outcome: "not_verified", started_cold: "unknown", proof: null,
+      reason: `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}` };
+  }
   if (b === "readme") {
     if (readmeVerdictAllowed(repoKey(p)))
       return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
@@ -221,7 +250,7 @@ export function fuelerExport(p: any, origin: string) {
     `### ${title}`,
     ``,
     `- Repository: https://github.com/${repo}${sha ? ` at commit ${sha.slice(0, 12)}` : ""}`,
-    `- Verdict: ${v.outcome ?? "running"}, started cold **${verdict ?? "unknown"}**${v.proof ? ` (${v.proof.text})` : ""} (README quickstart run on a clean GitHub Actions machine)`,
+    `- Verdict: ${v.outcome ?? "running"}, started cold **${verdict ?? "unknown"}**${v.proof ? ` (${scrubRunner(v.proof.text)})` : ""} (README quickstart run on a clean GitHub Actions machine)`,
     `- Steps run: ${(p?.steps ?? []).length}`,
     first_failure ? `- First failure: step ${first_failure.step}, \`${first_failure.command}\` exited ${first_failure.exit_code ?? "without a code"}` : `- First failure: none`,
     `- Evidence card: ${card_url}`,

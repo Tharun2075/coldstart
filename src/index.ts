@@ -363,7 +363,9 @@ async function progress(req: Request, env: Env, id: string) {
     ev.extraction = { provider: str(x.provider, 60), model: str(x.model, 120),
       receipt_signature: str(x.receipt_signature, 600), routed_model: str(x.routed_model, 120),
       cache_hit: typeof x.cache_hit === "boolean" ? x.cache_hit : null, gateway_provider: str(x.gateway_provider, 40),
-      latency_ms: Number.isFinite(x.latency_ms) ? Math.round(x.latency_ms) : null };
+      latency_ms: Number.isFinite(x.latency_ms) ? Math.round(x.latency_ms) : null,
+      cost_usd: Number.isFinite(x.cost_usd) && x.cost_usd >= 0 ? x.cost_usd : null,
+      cost_without_prune_usd: Number.isFinite(x.cost_without_prune_usd) && x.cost_without_prune_usd >= 0 ? x.cost_without_prune_usd : null };
     ev.commit_date = str(ev.commit_date, 40);
     ev.checks = ev.checks ?? null; // typed by sanitizeChecks in the store
     ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url }) =>
@@ -448,6 +450,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/(progress|final)$/.exec(p);
       if (m && req.method === "POST") return m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1], ctx);
       if (/^\/(c|run)\/[a-z0-9-]{4,40}\/?$/.test(p)) return env.ASSETS.fetch(new URL("/card", url));
+      if (p === "/prune" || p === "/prune/") return env.ASSETS.fetch(new URL("/prune", url)); // Prune benchmark proof page
       if (p.startsWith("/api/")) return json({ error: "Not found" }, 404);
       return env.ASSETS.fetch(req);
     } catch (e) {

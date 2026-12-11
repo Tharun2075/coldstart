@@ -1,0 +1,1001 @@
+{
+ "tag": "2026-12-11T20:46:59.065Z",
+ "labels": "labels.json",
+ "runs_file": "runs.jsonl",
+ "model": "gemini-3.5-flash-lite",
+ "cases": 24,
+ "arms": {
+  "rules": {
+   "ran": true,
+   "scored": 24,
+   "exact_plans": 12,
+   "exact_rate": 50,
+   "required_step_recall": 92.9,
+   "recall_counts": "26/28",
+   "correct_abstentions": "8/12",
+   "false_readme_blame_risk": "4/12",
+   "over_abstentions": "0/12",
+   "provider_errors": 0,
+   "calls": 0,
+   "cache_hits": 0,
+   "cache_misses": 0,
+   "calls_run1": 0,
+   "calls_run2": 0,
+   "hits_run1": 0,
+   "hits_run2": 0,
+   "p50_ms_miss": null,
+   "p50_ms_hit": null,
+   "p50_ms_all_calls": 0,
+   "receipts": 0,
+   "cost_with_prune_usd": 0,
+   "cost_without_prune_usd": 0
+  },
+  "prune_one_pass": {
+   "ran": true,
+   "scored": 24,
+   "exact_plans": 16,
+   "exact_rate": 66.7,
+   "required_step_recall": 92.9,
+   "recall_counts": "26/28",
+   "correct_abstentions": "6/12",
+   "false_readme_blame_risk": "6/12",
+   "over_abstentions": "0/12",
+   "provider_errors": 0,
+   "calls": 48,
+   "cache_hits": 45,
+   "cache_misses": 3,
+   "calls_run1": 24,
+   "calls_run2": 24,
+   "hits_run1": 21,
+   "hits_run2": 24,
+   "p50_ms_miss": 3651,
+   "p50_ms_hit": 246,
+   "p50_ms_all_calls": 246,
+   "receipts": 48,
+   "cost_with_prune_usd": 0.000332,
+   "cost_without_prune_usd": 0.003374
+  },
+  "prune_coverage": {
+   "ran": true,
+   "scored": 24,
+   "exact_plans": 18,
+   "exact_rate": 75,
+   "required_step_recall": 60.7,
+   "recall_counts": "17/28",
+   "correct_abstentions": "11/12",
+   "false_readme_blame_risk": "1/12",
+   "over_abstentions": "3/12",
+   "provider_errors": 0,
+   "calls": 36,
+   "cache_hits": 19,
+   "cache_misses": 17,
+   "calls_run1": 18,
+   "calls_run2": 18,
+   "hits_run1": 1,
+   "hits_run2": 18,
+   "p50_ms_miss": 2797,
+   "p50_ms_hit": 296,
+   "p50_ms_all_calls": 1160,
+   "receipts": 36,
+   "cost_with_prune_usd": 0.0046,
+   "cost_without_prune_usd": 0.009607,
+   "cost_with_prune_usd_incl_draft": 0.004932,
+   "p50_ms_draft_plus_coverage_run1": 3129,
+   "p50_ms_draft_plus_coverage_run2": 551
+  },
+  "prune_coverage_v2": {
+   "ran": false
+  }
+ },
+ "per_case": [
+  {
+   "id": "c01",
+   "repo": "11ty/eleventy-base-blog",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "mkdir my-blog-name",
+     "cd my-blog-name",
+     "npm install",
+     "npx @11ty/eleventy",
+     "npx @11ty/eleventy --serve"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "mkdir my-blog-name",
+     "cd my-blog-name",
+     "npm install",
+     "npx @11ty/eleventy --serve"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "mkdir my-blog-name",
+     "cd my-blog-name",
+     "npm install",
+     "npx @11ty/eleventy --serve"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c02",
+   "repo": "iktakahiro/dddpy",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "make install",
+     "make dev",
+     "make test"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "make install",
+     "make dev"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: Python 3.13 or higher",
+     "not complete: The machine has Python 3 installed, but the project specifically requires Python 3.13 or higher."
+    ],
+    "cache_hit": true
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c03",
+   "repo": "sveltejs/realworld",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm run dev",
+     "pnpm run build",
+     "pnpm run preview"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm run dev"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm run dev"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c04",
+   "repo": "zeon-studio/astroplate",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm run dev",
+     "pnpm run build",
+     "docker build -t astroplate .",
+     "docker run -p 3000:80 astroplate",
+     "docker run -it --rm astroplate ash"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm run dev"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm run dev"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c05",
+   "repo": "vuejs/vue-hackernews-2.0",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "npm install # or yarn",
+     "npm run dev",
+     "npm run build",
+     "npm start"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm install",
+     "npm run dev"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm install",
+     "npm run dev"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c06",
+   "repo": "RicardoValdovinos/vite-react-boilerplate",
+   "category": "plain",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/2",
+    "plan": [
+     "rm -rf .git",
+     "pnpm install",
+     "pnpm run setup",
+     "cd vite-react-boilerplate &&\\",
+     "rm -rf .git &&\\",
+     "pnpm install &&\\"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "rm -rf .git",
+     "pnpm install",
+     "pnpm run setup"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "rm -rf .git",
+     "pnpm install",
+     "pnpm run setup"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c07",
+   "repo": "httpie/cli",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c08",
+   "repo": "pallets/click",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c09",
+   "repo": "pallets/flask",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "flask run"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: Python dependencies or editable install of Flask",
+     "omitted prerequisite: app.py file creation",
+     "ordering: flask run cannot execute before app.py is created or flask is installed.",
+     "cannot execute (file_creation): flask run",
+     "not complete: The plan attempts to run flask without creating app.py or installing Flask and its dependencies."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c10",
+   "repo": "gin-gonic/gin",
+   "category": "omitted_prereq",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c11",
+   "repo": "http-party/http-server",
+   "category": "wrong_section",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm i",
+     "npm start"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm i",
+     "npm start"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "npm i",
+     "npm start"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c12",
+   "repo": "stevedylandev/bhvr",
+   "category": "wrong_section",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "1/2",
+    "plan": [
+     "bun --version",
+     "bun create bhvr@latest my-app",
+     "cd my-app",
+     "bun dev",
+     "bun create bhvr",
+     "bun install"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [
+     "bun create bhvr@latest my-app",
+     "cd my-app",
+     "bun dev"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [
+     "bun create bhvr@latest my-app",
+     "cd my-app",
+     "bun dev"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c13",
+   "repo": "wobsoriano/v-dashboard",
+   "category": "wrong_section",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm dev"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm dev"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "pnpm install",
+     "pnpm dev"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c14",
+   "repo": "openai/openai-quickstart-node",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install openai"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "cannot execute (secret): export OPENAI_API_KEY=<your-api-key>",
+     "not complete: The repository requires an OpenAI API key to run the examples, which is not available."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c15",
+   "repo": "tj/commander.js",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install commander",
+     "node split.js -s - --fits a-b-c",
+     "error: unknown option '--fits'",
+     "(Did you mean --first?)",
+     "node split.js -s - --first a-b-c",
+     "[ 'a' ]"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install commander"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "omitted prerequisite: npm install",
+     "not complete: The draft plan misses installing dependencies via npm install before running commands."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c16",
+   "repo": "hagopj13/node-express-boilerplate",
+   "category": "file_or_env",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npx create-nodejs-express-app <project-name>",
+     "npm init nodejs-express-app <project-name>",
+     "npx rimraf ./.git",
+     "yarn install",
+     "cp .env.example .env"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "yarn install",
+     "cp .env.example .env"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "yarn install",
+     "cp .env.example .env"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c17",
+   "repo": "withastro/astro",
+   "category": "interactive",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm create astro@latest",
+     "npm install astro"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm install astro"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "wrong section: The plan installs the package globally/locally as a consumer instead of setting up the repository for development.",
+     "not complete: The draft plan installs Astro as an external dependency rather than setting up and building the repository itself for development."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c18",
+   "repo": "t3-oss/create-t3-app",
+   "category": "interactive",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "npm create t3-app@latest"
+    ],
+    "cache_hit": false
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "cannot execute (interactive): npm create t3-app@latest",
+     "not complete: The command runs an interactive CLI wizard which cannot be answered on a non-interactive machine."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c19",
+   "repo": "junegunn/fzf",
+   "category": "interactive",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c20",
+   "repo": "mfridman/tparse",
+   "category": "library",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "2/3",
+    "plan": [
+     "set -o pipefail && go test fmt -json | tparse -all",
+     "go test fmt -json > fmt.out",
+     "tparse -all -file=fmt.out"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "3/3",
+    "plan": [
+     "go install github.com/mfridman/tparse@latest",
+     "set -o pipefail && go test fmt -json | tparse -all"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "3/3",
+    "plan": [
+     "go install github.com/mfridman/tparse@latest",
+     "set -o pipefail && go test fmt -json | tparse -all"
+    ],
+    "reasons": [],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c21",
+   "repo": "spf13/cobra",
+   "category": "library",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "go get -u github.com/spf13/cobra@latest",
+     "go install github.com/spf13/cobra-cli@latest"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "2/2",
+    "plan": [
+     "go get -u github.com/spf13/cobra@latest",
+     "go install github.com/spf13/cobra-cli@latest"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/2",
+    "plan": [],
+    "reasons": [
+     "wrong section: The draft takes instructions for users installing the library in their own project rather than testing or developing the repository itself.",
+     "not complete: The draft contains instructions for consumers of the library rather than building or testing the repository."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c22",
+   "repo": "expressjs/express",
+   "category": "library",
+   "expected": "plan",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": "5/5",
+    "plan": [
+     "npm install express",
+     "npm install -g express-generator@4",
+     "express /tmp/foo && cd /tmp/foo",
+     "npm install",
+     "npm start",
+     "npm install"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "plan",
+    "exact": true,
+    "recall": "5/5",
+    "plan": [
+     "npm install express",
+     "npm install -g express-generator@4",
+     "express /tmp/foo && cd /tmp/foo",
+     "npm install",
+     "npm start"
+    ],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": false,
+    "recall": "0/5",
+    "plan": [],
+    "reasons": [
+     "wrong section: The plan uses the Quick Start section for building a new application with express-generator rather than running or testing the cloned express repository itself.",
+     "not complete: The draft plan generates an external app using express-generator instead of running the cloned express repository."
+    ],
+    "cache_hit": false
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c23",
+   "repo": "nickjj/docker-flask-example",
+   "category": "docker",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "plan",
+    "exact": false,
+    "recall": null,
+    "plan": [
+     "docker compose up --build",
+     "./run flask db reset --with-testdb",
+     "./run test",
+     "bin/rename-project myapp MyApp",
+     "docker compose up --build",
+     "./run flask db reset --with-testdb"
+    ],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  },
+  {
+   "id": "c24",
+   "repo": "Yooooomi/your_spotify",
+   "category": "docker",
+   "expected": "abstain",
+   "rules": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": null
+   },
+   "prune_one_pass": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "cache_hit": true
+   },
+   "prune_coverage": {
+    "verdict": "abstain",
+    "exact": true,
+    "recall": null,
+    "plan": [],
+    "reasons": [
+     "empty draft"
+    ],
+    "cache_hit": null
+   },
+   "one_pass_same_plan_run2": true
+  }
+ ]
+}

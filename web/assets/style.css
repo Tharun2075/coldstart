@@ -197,3 +197,24 @@ textarea.pow { width: 100%; font: 13px/1.5 var(--mono); background: var(--bg); c
 .blame.prerequisite strong { color: var(--warn); }
 .blame.environment strong { color: var(--muted); }
 .blame-sub { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+
+/* Prune panel on the run card and the /prune proof page (BRAND.lock tokens only). */
+.cov.complete { color: var(--success); }
+.cov.incomplete { color: var(--warn); }
+.cov.skipped { color: var(--muted); }
+ul.cov-reasons { margin: 8px 0 0; padding-left: 20px; font: 13px/1.5 var(--mono); color: var(--muted); }
+.proof-page h1 { font-size: clamp(30px, 5vw, 44px); margin: 32px 0 12px; }
+.proof-page h2 { font-size: 22px; margin: 36px 0 10px; }
+.proof-page p, .proof-page li { color: var(--muted); max-width: 70ch; }
+.proof-page strong { color: var(--ink); }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+table.bench { border-collapse: collapse; width: 100%; font-size: 14px; }
+table.bench th, table.bench td { padding: 8px 12px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+table.bench th:first-child, table.bench td:first-child { text-align: left; }
+table.bench thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 13px; }
+table.bench td { font-family: var(--mono); font-size: 13px; }
+table.bench tr.best td { color: var(--ink); background: var(--tint); }
+.placeholder { border: 1px dashed var(--line); border-radius: var(--radius); padding: 12px 16px; color: var(--muted); }
+.proof-page figure { margin: 16px 0; }
+.proof-page figure img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+.proof-page code { font: 13px var(--mono); }

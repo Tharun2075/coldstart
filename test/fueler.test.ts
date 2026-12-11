@@ -18,5 +18,6 @@ test("fueler export: fields, first failure and honest wording", () => {
   assert.match(f.note, /does not post to Fueler/);
   const ok = fuelerExport({ ...base, started_cold: "yes", status: "passed", first_failure: null, steps: [{ command: "npm run dev", kind: "server", status: "passed", http_status: 200, ready_url: "http://127.0.0.1:5173/" }] }, "https://x");
   assert.match(ok.markdown, /server answered HTTP 200/);
+  assert.match(ok.markdown, /on the runner's loopback \(port 5173\)/); assert.doesNotMatch(ok.markdown + JSON.stringify(ok), /127\.0\.0\.1|localhost/);
   assert.equal(ok.first_failure, null); assert.match(ok.markdown, /First failure: none/);
 });

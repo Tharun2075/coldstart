@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, readmeVerdictAllowed, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
 import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
@@ -62,7 +62,11 @@ export function publicCard(p: any, ahead?: number) {
     extraction: ex ? { provider: str(ex.provider, 40), model: str(ex.model, 120), routed_model: str(ex.routed_model, 120),
       gateway_provider: str(ex.gateway_provider, 40), cache_hit: typeof ex.cache_hit === "boolean" ? ex.cache_hit : null,
       latency_ms: Number.isFinite(ex.latency_ms) ? ex.latency_ms : null, receipt_signature: str(ex.receipt_signature, 16),
+      cost_usd: Number.isFinite(ex.cost_usd) ? ex.cost_usd : null,
+      cost_without_prune_usd: Number.isFinite(ex.cost_without_prune_usd) ? ex.cost_without_prune_usd : null,
       readme_url: str(ex.readme_url, 300) } : null,
+    // Evidence: Prune's coverage check of the plan against the full README (verdict, reasons, latency, cache, receipt present).
+    coverage: sanitizeCoverage(p.coverage),
     steps: (p.steps ?? []).map(publicStep),
     first_failure: publicFailure(p.first_failure, v.outcome),
     final_screenshot: typeof p.final_screenshot === "string" ? p.final_screenshot : null,
