@@ -25,7 +25,9 @@ Rules:
 - Skip steps needing accounts, API keys, Docker, databases or GUIs.
 - At most 6 steps.
 - A command that keeps running (a dev server, "npm run dev", "npm start", "python -m http.server", "flask run"...) is kind "server", must be the LAST step, and needs ready_url: the loopback URL where it serves (use the port the README or tool implies, e.g. Vite 5173, Next/CRA 3000).
-- If the README has no runnable quickstart, return {"steps":[]}.`;
+- A library or CLI README counts too: its install line ("pip install flask", "go get ...", "npm install x", "go install ...@latest") and a first command it shows to try are the quickstart steps.
+- Return {"steps":[]} ONLY if the README contains no shell command at all for installing, building or running.
+- Output raw JSON only: no markdown fence, no prose before or after.`;
 
 function firstJsonObject(text) {
   const s = text.indexOf("{");
