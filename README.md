@@ -21,8 +21,37 @@ starts, the first failing step, and one verdict: *started cold: yes / no / incom
 | Check up to 10 repos yourself | https://coldstart.picchess.workers.dev/batch |
 
 Paste your own public GitHub repo on the home page; the card fills in live, usually in 2 to 4 minutes.
-The home page also shows a gallery of finished real runs (filter: all / starts cold / fails cold), served
-from a stored snapshot so it loads even when GitHub Actions is down: `GET /api/gallery`.
+The home page also shows a gallery of finished real runs, each with a one-line reason (filter: all /
+starts cold / README problem / needs extra tool / runner problem), served from a stored snapshot so it
+loads even when GitHub Actions is down: `GET /api/gallery`.
+
+## What "cold" means
+
+"Cold" is a fresh developer laptop with the common toolchains and nothing project-specific. Every run
+gets the same machine, and every card prints it (versions read on the runner before any repo code runs):
+
+- Ubuntu 26.04 (GitHub `ubuntu-latest`), as an unprivileged user with an empty home folder
+- Node 24 LTS + npm, with pnpm and yarn from corepack (the way Node ships them)
+- bun (oven-sh/setup-bun), Python 3.12 + pip (actions/setup-python), uv (astral-sh/setup-uv)
+- Go, make, git, curl
+- Docker CLI only: repository code gets no Docker daemon (that would hand it root on the runner)
+- `CI` is **not** set, so pnpm and yarn behave as on a laptop (no forced frozen lockfile)
+- per-user bin folders are on PATH, as a set-up laptop has them: `~/.npm-global/bin` (npm -g),
+  `~/go/bin` (go install), `~/.local/bin` (pip --user, uv tool), `~/.bun/bin`
+- steps run like one terminal session: a `cd` in one step carries to the next
+
+## Who is at fault when a step fails
+
+Each failing card says who is at fault, decided by fixed rules in `runner/blame.mjs` (unit-tested):
+
+| Card says | Rule |
+|---|---|
+| **README problem** | a README command failed, or the README skips a step it needs (e.g. `flask run` with no install, `vite` missing because `npm install` was skipped) |
+| **Needs extra tool** | exit 127 for a tool that the README lists under prerequisites/requirements and that is not on the machine above |
+| **Runner problem (ours)** | network or registry errors, our 120 s step limit, a baseline tool missing, no Docker daemon, or a library's "use me" step run inside the library itself |
+
+A runner problem is never counted against the repository. The extract model may add a hint (`blame_note`),
+but the rules decide.
 
 ## Who it's for
 
@@ -91,6 +120,8 @@ flowchart LR
 
 Every commit is public: https://github.com/Tharun2075/coldstart/commits/main. Every commit is inside the
 HackOdisha 6.0 window (2026-12-11T18:30Z to 2026-12-13T06:30Z). No history rewrite.
+[BUILD-EVIDENCE.md](BUILD-EVIDENCE.md) lists every commit with author and committer dates and the count
+per hour; `scripts/build-evidence.sh` regenerates it.
 
 ## Security model and limits
 
@@ -100,8 +131,8 @@ ColdStart executes arbitrary public code, so a run is split into three jobs:
   A step is kept only if its command is written verbatim in the README, so no hidden "repair" commands.
   It also computes the hackathon checks (commits in window, LICENSE, quickstart) from a blobless clone
   without running any code. It never runs the target repository.
-- **execute** (untrusted, no secrets): the clean machine is GitHub's `ubuntu-latest` image (Node, npm, Python 3, Go, git)
-  plus pnpm and yarn; nothing from the target repo is pre-installed. It clones that exact SHA and runs each step as a separate,
+- **execute** (untrusted, no secrets): the clean machine described in [What "cold" means](#what-cold-means);
+  nothing from the target repo is pre-installed. It clones that exact SHA and runs each step as a separate,
   unprivileged `coldstart` OS user with a cleared environment (no tokens, no OIDC request variables).
   The loopback screenshot runs as the same user with Chrome's sandbox on.
 - **publish** (trusted): reads the execute result as data, recomputes the verdict, signs the final callback.
