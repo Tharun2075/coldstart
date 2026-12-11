@@ -5,8 +5,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "e2e": "node scripts/e2e.mjs",
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.ts\" \"test/*.test.mjs\""
   },
   "repository": {
     "type": "git",
@@ -28,5 +27,8 @@
   "dependencies": {
     "jose": "^6.3.1"
   },
-  "private": true
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  }
 }
