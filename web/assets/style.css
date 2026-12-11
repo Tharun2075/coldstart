@@ -171,6 +171,14 @@ a.sample:hover { border-color: var(--accent); }
 .g-repo code { font: inherit; }
 .g-reason code { font: 13px var(--mono); }
 .g-src a { word-break: break-all; }
+
+/* Security page */
+.sec > section { margin: 36px 0; }
+.sec h2 { font-size: 22px; margin-bottom: 12px; }
+.sec .table-wrap { margin-bottom: 14px; }
+ol.jobs, ul.risks { max-width: 70ch; padding-left: 22px; margin: 0 0 16px; }
+ol.jobs li, ul.risks li { margin: 0 0 10px; }
+.sec code { font: 13px var(--mono); }
 .g-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .g-repo { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .g-cmd { display: block; font: 12px var(--mono); margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

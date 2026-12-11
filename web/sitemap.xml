@@ -2,6 +2,7 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://coldstart.picchess.workers.dev/</loc></url>
   <url><loc>https://coldstart.picchess.workers.dev/batch</loc></url>
+  <url><loc>https://coldstart.picchess.workers.dev/security</loc></url>
   <url><loc>https://coldstart.picchess.workers.dev/c/5ah4dwyc2yyu</loc></url>
   <url><loc>https://coldstart.picchess.workers.dev/c/3fntejwpt6ei</loc></url>
 </urlset>

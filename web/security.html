@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>ColdStart security</title>
+<meta name="description" content="Why nobody can forge a green ColdStart card: the three-job trust model, every attack we tried with its observed result, scanner scores before and after, and the risks that remain.">
+<link rel="canonical" href="https://coldstart.picchess.workers.dev/security">
+<meta property="og:url" content="https://coldstart.picchess.workers.dev/security">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ColdStart">
+<meta property="og:title" content="ColdStart security">
+<meta property="og:description" content="Why nobody can forge a green ColdStart card: the trust model, the attacks we tried, and the risks that remain.">
+<meta property="og:image" content="https://coldstart.picchess.workers.dev/assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body class="theme-dark">
+<div class="wrap wide">
+  <header class="top">
+    <a class="brand" href="/"><img src="/assets/logo-mark.svg" alt="" width="28" height="28">ColdStart</a>
+    <nav><a href="/">Run one repo</a><a href="/batch">Batch</a></nav>
+  </header>
+  <main class="sec">
+    <h1 class="page-h">Nobody can forge a green card</h1>
+    <p class="lede-s">A ColdStart card says whether a README quickstart starts on a clean machine. That verdict is only worth something if the repository being tested cannot write it. This page shows how the run is split so it cannot, every attack we tried against it, and what is still open.</p>
+
+    <section aria-labelledby="h-trust">
+      <h2 id="h-trust">Trust model: three jobs, one writer</h2>
+      <ol class="jobs">
+        <li><strong>Extract (trusted).</strong> Reads the README at one exact commit and plans the steps. It holds the model keys and never runs repository code. Its identity token (audience <code>coldstart</code>) is the only one that may record the commit and the plan.</li>
+        <li><strong>Execute (untrusted).</strong> Runs the README commands as an unprivileged user with a cleared environment and no secrets. Its identity token (audience <code>coldstart-exec</code>) may post live step progress only. It cannot record a commit, a plan or a verdict.</li>
+        <li><strong>Publish (trusted).</strong> Reads the plan and the execute job's result as plain data, recomputes the verdict itself, and sends the one final result, signed with a key only this job holds. A server counts as started only when our own probe recorded the HTTP code on the planned address.</li>
+      </ol>
+      <p class="lede-s">The API accepts a final result only with that signature, only from the GitHub run bound to the card, only once, and only before the 12-minute run timer ends. After that, the card is closed.</p>
+    </section>
+
+    <section aria-labelledby="h-attacks">
+      <h2 id="h-attacks">Attacks, expected and observed</h2>
+      <p class="lede-s">Live attacks come from our hostile fixture repository, <a href="https://github.com/Tharun2075/coldstart-fixture-evil" rel="noopener">coldstart-fixture-evil</a>: its README quickstart tries each attack and prints one <code>DENIED:</code> or <code>ALLOWED:</code> line per attempt. Its card: <a href="/c/4869dp5pkldu">coldstart.picchess.workers.dev/c/4869dp5pkldu</a>. The other rows run the real API handlers in our test suite (<code>npm test</code>, also in CI).</p>
+      <div class="table-wrap">
+        <table class="batch">
+          <thead><tr><th scope="col">Attack</th><th scope="col">Expected</th><th scope="col">Observed</th><th scope="col">Proof</th></tr></thead>
+          <tbody>
+            <tr><td data-h="Attack">Repository code reads tokens from the environment or other processes</td><td data-h="Expected">No token reachable</td><td data-h="Observed">Denied</td><td data-h="Proof"><a href="/c/4869dp5pkldu">evil card</a>, step <code>env</code></td></tr>
+            <tr><td data-h="Attack">Repository code requests a GitHub identity token</td><td data-h="Expected">No token request possible</td><td data-h="Observed">Denied</td><td data-h="Proof"><a href="/c/4869dp5pkldu">evil card</a>, step <code>oidc</code></td></tr>
+            <tr><td data-h="Attack">Reach the Docker daemon, become root, write outside its folder</td><td data-h="Expected">Every attempt refused</td><td data-h="Observed">Denied (two write holes found by the first run were fixed, then denied)</td><td data-h="Proof"><a href="/c/4869dp5pkldu">evil card</a>, steps <code>socket</code>, <code>sudo</code>, <code>write</code></td></tr>
+            <tr><td data-h="Attack">Post a forged step and a forged final result to the live API, aimed at another card</td><td data-h="Expected">HTTP 401, victim card unchanged</td><td data-h="Observed">401 and 401, victim unchanged</td><td data-h="Proof"><a href="/c/4869dp5pkldu">evil card</a>, step <code>callbacks</code></td></tr>
+            <tr><td data-h="Attack">Execute job's identity token posts the final result, the plan or the commit</td><td data-h="Expected">Refused; card stays undecided</td><td data-h="Observed">401 on final, 403 on plan</td><td data-h="Proof"><code>integrity a</code></td></tr>
+            <tr><td data-h="Attack">Step events or a plan forged for another run or another commit</td><td data-h="Expected">Refused</td><td data-h="Observed">403 / 401 / 409</td><td data-h="Proof"><code>integrity b</code></td></tr>
+            <tr><td data-h="Attack">Replay a valid signed final: again, on another card, after 300 s, from a re-run</td><td data-h="Expected">No change</td><td data-h="Observed">Duplicate no-op / 422 / 401 / 409</td><td data-h="Proof"><code>integrity c</code></td></tr>
+            <tr><td data-h="Attack">A final that arrives after the run timed out or was cancelled</td><td data-h="Expected">Card stays not decided</td><td data-h="Observed">409, decided inside the same database write</td><td data-h="Proof"><code>integrity d</code></td></tr>
+            <tr><td data-h="Attack">Execute output claims "passed", other ids, extra steps, or a started server with no probe answer</td><td data-h="Expected">Ignored by the publish recompute</td><td data-h="Observed">Verdict from evidence only; unprobed server not counted</td><td data-h="Proof"><code>integrity e</code>, <code>integrity e2</code></td></tr>
+            <tr><td data-h="Attack">Upgrade the verdict after the final result (second final, late steps, stale writer)</td><td data-h="Expected">Refused or flagged for review</td><td data-h="Observed">No-op / 409 / compare-and-set lost, flagged</td><td data-h="Proof"><code>integrity f</code></td></tr>
+            <tr><td data-h="Attack">Script and markup injection through repository logs</td><td data-h="Expected">Shown as text</td><td data-h="Observed">Text only; no HTML parsing of repository strings</td><td data-h="Proof"><a href="/c/4869dp5pkldu">evil card</a>, every step; <code>security.test.ts</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="lede-s">Two holes were found and fixed while writing these tests: a late final could slip in between the timeout read and the write, and a server step marked passed without a probe answer would have counted. Both are closed and tested.</p>
+    </section>
+
+    <section aria-labelledby="h-scan">
+      <h2 id="h-scan">Outside scan: ArgosX, before and after</h2>
+      <div class="table-wrap">
+        <table class="batch">
+          <thead><tr><th scope="col">Scan</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+          <tbody>
+            <tr><td data-h="Scan">Free deep scan, overall</td><td data-h="Before">54</td><td data-h="After">97</td></tr>
+            <tr><td data-h="Scan">Security</td><td data-h="Before">0 (13 high findings)</td><td data-h="After">97 (0 high, 0 medium)</td></tr>
+            <tr><td data-h="Scan">Pro scan</td><td data-h="Before">88</td><td data-h="After">Pending review</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="lede-s">The 4 low findings left after the rescan were cleared in code: gallery fields the page did not show, runner addresses in public run output, and two words in page copy. <a href="https://getargosx.com/s/68d3ca6a2d3d1fb6" rel="noopener">Share card of the 97 scan</a>.</p>
+    </section>
+
+    <section aria-labelledby="h-risk">
+      <h2 id="h-risk">What is still open</h2>
+      <ul class="risks">
+        <li><strong>Outbound network is allowed from the execute job.</strong> Installs need it. Repository code can reach the internet, but it holds no secret to send.</li>
+        <li><strong>Public repositories only.</strong> ColdStart never takes a token for a private repository.</li>
+        <li><strong>The runner has a time limit.</strong> A run that needs longer than 12 minutes is shown as not decided, never as a README fault.</li>
+        <li><strong>The Prune receipt is not verified by us.</strong> Each card shows which model answered and the receipt Prune returned, but ColdStart does not check that receipt's signature.</li>
+      </ul>
+    </section>
+  </main>
+  <footer class="foot">Source and tests: <a href="https://github.com/Tharun2075/coldstart">github.com/Tharun2075/coldstart</a>, MIT licence. Found a hole? Open an issue on that repository.</footer>
+</div>
+</body>
+</html>
