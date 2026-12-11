@@ -95,6 +95,41 @@ function pruneReceipt(ex) {
   return parts.join(" · ");
 }
 
+const usd = (x) => (Number.isFinite(x) ? `$${x === 0 ? "0" : x < 0.001 ? x.toFixed(6) : x.toFixed(4)}` : "not reported");
+const hitText = (h) => (h === true ? "cache hit" : h === false ? "cache miss" : "cache not reported");
+const COVERAGE_WORD = { complete: "complete: the plan is a fair test of the README",
+  incomplete: "incomplete: a failure here is not blamed on the README",
+  skipped: "coverage check skipped" };
+
+/** Prune panel: the draft call and the coverage call, as Prune reported them (text only, no claim we verified receipts). */
+function prunePanel(p) {
+  const ex = p.extraction || {}, cov = p.coverage;
+  if (ex.provider !== "prune" && !cov) return null;
+  const dl = el("dl", { class: "meta" });
+  const add = (k, v) => { if (v) dl.append(el("dt", { text: k }), el("dd", {}, v)); };
+  if (ex.provider === "prune") {
+    add("Draft", [ex.routed_model || ex.model || "unknown model", Number.isFinite(ex.latency_ms) ? secs(ex.latency_ms) : null,
+      hitText(ex.cache_hit)].filter(Boolean).join(" · "));
+    add("Draft cost", `${usd(ex.cost_usd)} reported by Prune${Number.isFinite(ex.cost_without_prune_usd) ? ` (without Prune: ${usd(ex.cost_without_prune_usd)})` : ""}`);
+    add("Receipt", ex.receipt_signature ? "receipt header present (not verified by ColdStart)" : "no receipt header returned");
+  } else add("Draft", `${PROVIDER_NAME[ex.provider] || ex.provider || "no provider"}: Prune did not answer`);
+  if (cov) {
+    const word = el("span", { class: `cov ${cov.verdict}`, text: COVERAGE_WORD[cov.verdict] || cov.verdict });
+    add("Coverage", word);
+    if (cov.verdict !== "skipped") {
+      add("Coverage call", [cov.prompt_version ? `prompt ${cov.prompt_version}` : null, Number.isFinite(cov.latency_ms) ? secs(cov.latency_ms) : null,
+        hitText(cov.cache_hit), `cost ${usd(cov.cost_usd)}`].filter(Boolean).join(" · "));
+      add("Coverage receipt", cov.receipt_present ? "receipt header present (not verified by ColdStart)" : "no receipt header returned");
+    }
+  }
+  const reasons = cov && Array.isArray(cov.reasons) && cov.reasons.length
+    ? el("ul", { class: "cov-reasons" }, cov.reasons.map((r) => el("li", { text: r }))) : null;
+  const total = [ex.provider === "prune" ? ex.cost_usd : null, cov ? cov.cost_usd : null].filter(Number.isFinite);
+  const foot = el("p", { class: "proof-line" }, total.length ? `This run's reported Prune cost: ${usd(total.reduce((a, b) => a + b, 0))}. ` : "",
+    "How we measured Prune: ", el("a", { href: "/prune", text: "benchmark and limits" }), ".");
+  return el("section", { class: "prune-panel" }, el("h2", { class: "sub", text: "Prune" }), dl, reasons, foot);
+}
+
 function typeInto(node, text) {
   if (reduced) { node.textContent = text; return; }
   const caret = el("span", { class: "caret", "aria-hidden": "true" }, " ");
@@ -172,7 +207,7 @@ function checksSection(p) {
 }
 
 function render(p) {
-  const card = el("div", { class: "card" }, verdict(p), checksSection(p));
+  const card = el("div", { class: "card" }, verdict(p), prunePanel(p), checksSection(p));
   if (p.first_failure) {
     const f = p.first_failure;
     // Colour and label come from the outcome: red only for a README fault or a missing tool.
