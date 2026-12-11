@@ -114,10 +114,17 @@ export function buildChain(env, context, f = fetch) {
 /** Try each provider once; the first answer with a steps array wins. Never names a provider that did not answer. */
 export async function runChain(chain, log = () => {}) {
   const attempts = [];
+  let empty = null; // first provider that answered "no steps": used only if nobody finds any
   for (const [name, fn] of chain) {
     try {
       const r = await fn();
       if (!Array.isArray(r.json?.steps)) throw new Error(`${name} returned no steps JSON`);
+      if (!r.json.steps.length) {
+        // A small model may miss a quickstart; ask the next provider before concluding there is none.
+        attempts.push({ provider: name, outcome: "no steps" });
+        empty ??= { name, r };
+        continue;
+      }
       attempts.push({ provider: name, outcome: "ok" });
       return { name, r, attempts };
     } catch (e) {
@@ -125,7 +132,7 @@ export async function runChain(chain, log = () => {}) {
       log(`provider ${name} failed: ${e.message}`);
     }
   }
-  return { name: null, r: null, attempts };
+  return empty ? { ...empty, attempts } : { name: null, r: null, attempts };
 }
 
 const SERVER_RE = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview)\b|^\s*(npx\s+)?(vite|next\s+dev|serve)\b|http\.server|flask\s+run|uvicorn\b|manage\.py\s+runserver|streamlit\s+run|gunicorn\b/;

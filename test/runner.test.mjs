@@ -60,3 +60,14 @@ test("provider chain: Prune's Gemini-native reply (candidates/parts) is read, th
   assert.equal(r.r.routed_model, null); // upstream provider name is not a routed model
   assert.equal(replyText({}), "");
 });
+
+test("provider chain: Prune answering 'no steps' asks Claude next; all empty keeps the first empty answer", async () => {
+  const f = async (u) => u.includes("anthropic") ? ok({ model: "claude-haiku-4-5", content: [{ type: "text", text: STEPS }] })
+    : ok({ model: "gemini-3.5-flash-lite", choices: [{ message: { content: '{"steps":[]}' } }] });
+  const r = await runChain(buildChain({ PRUNE_API_KEY: "k", ANTHROPIC_API_KEY: "c" }, "ctx", f));
+  assert.equal(r.name, "claude");
+  assert.deepEqual(r.attempts.map((a) => a.outcome), ["no steps", "ok"]);
+  const g = async () => ok({ choices: [{ message: { content: '{"steps":[]}' } }] });
+  const e = await runChain(buildChain({ PRUNE_API_KEY: "k" }, "ctx", g));
+  assert.equal(e.name, "prune"); assert.equal(e.r.json.steps.length, 0);
+});
