@@ -207,7 +207,7 @@ async function main() {
     await progress(1, { event: "running", source_sha: plan.sha, commit_date: plan.commit_date,
       extraction: { provider: plan.extraction.provider, model: plan.extraction.model,
         receipt_signature: plan.extraction.receipt_signature ?? null, routed_model: plan.extraction.routed_model ?? null },
-      steps: plan.steps.map(({ title, command, cwd, kind, ready_url }) => ({ title, command, cwd, kind, ready_url })) });
+      steps: plan.steps.map(({ title, command, cwd, kind, ready_url }) => ({ title, command, cwd, kind, ready_url })) }, "coldstart");
   }
 }
 

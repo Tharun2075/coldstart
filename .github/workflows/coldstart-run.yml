@@ -85,8 +85,11 @@ jobs:
           sudo useradd --create-home --shell /bin/bash coldstart
           sudo chmod 700 /home/runner || true
           mkdir -p "$RUNNER_TEMP/cs-result" && chmod 700 "$RUNNER_TEMP/cs-result"
-          cd bundle/runner && npm install --no-save --no-audit --no-fund playwright-core@1.49.1 >/dev/null
-          which google-chrome
+          # Screenshot tool lives outside the runner's home so `coldstart` can run it.
+          sudo mkdir -p /opt/cs-shot && sudo cp bundle/runner/shot.mjs /opt/cs-shot/
+          (cd /opt/cs-shot && sudo npm install --no-save --no-audit --no-fund playwright-core@1.49.1 >/dev/null)
+          sudo chmod -R a+rX /opt/cs-shot
+          ls -l /opt/google/chrome/chrome-sandbox
       - name: Run README steps on the clean runner
         # No secrets in this job. The runner process only gets the OIDC request
         # variables (for progress callbacks); target commands run as `coldstart`

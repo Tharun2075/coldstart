@@ -177,6 +177,7 @@ export class Store extends DurableObject {
       p.run_url = ev.run_url ?? p.run_url;
       let snapshot = false;
       if (ev.event === "running") {
+        if (row.status !== "queued") return { code: 409, error: "running already recorded" };
         p.status = "running";
         p.repo.sha = ev.source_sha; p.repo.commit_date = ev.commit_date ?? null;
         p.extraction = ev.extraction;

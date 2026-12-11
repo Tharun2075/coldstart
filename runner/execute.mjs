@@ -4,7 +4,6 @@
 // target processes cannot read them or this process's environment.
 import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { LOG_TAIL, log, progress, readJson, tail } from "./lib.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
@@ -58,27 +57,17 @@ async function probe(urls) {
   return null;
 }
 
+/** Screenshot in a separate process as `coldstart`, cleared env, Chrome sandbox on (runner/shot.mjs). */
 async function screenshot(url) {
+  const run = runAs(`node /opt/cs-shot/shot.mjs "$CS_URL"`.replace('"$CS_URL"', `'${url.replace(/'/g, "")}'`), "/tmp", 60000);
+  await run.done;
+  const line = run.output().trim().split("\n").filter((l) => l.startsWith("{")).pop() || "{}";
   try {
-    const require = createRequire(new URL("./", import.meta.url));
-    const { chromium } = require("playwright-core");
-    let browser;
-    try { browser = await chromium.launch({ channel: "chrome", headless: true }); }
-    catch { browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", headless: true }); }
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    await page.goto(url, { waitUntil: "load", timeout: 20000 }).catch(() => {});
-    await sleep(1500);
-    let buf = await page.screenshot({ type: "jpeg", quality: 60 });
-    if (buf.length > 150 * 1024) {
-      await page.setViewportSize({ width: 960, height: 600 });
-      buf = await page.screenshot({ type: "jpeg", quality: 35 });
-    }
-    await browser.close();
-    return buf.length <= 300 * 1024 ? `data:image/jpeg;base64,${buf.toString("base64")}` : null;
-  } catch (e) {
-    log("screenshot failed:", e.message);
-    return null;
-  }
+    const r = JSON.parse(line);
+    if (r.ok && /^data:image\/jpeg;base64,/.test(r.data) && r.data.length <= 400 * 1024) return r.data;
+    log("screenshot failed:", r.error || "no image");
+  } catch (e) { log("screenshot output unreadable:", e.message); }
+  return null;
 }
 
 /** Deterministic one-line suggestions for common first-run failures. */

@@ -20,22 +20,25 @@ export function tail(s, n = LOG_TAIL) {
   return b.length <= n ? s : b.subarray(b.length - n).toString("utf8");
 }
 
-/** GitHub Actions OIDC token for audience "coldstart" (needs `id-token: write`). */
-async function oidcToken() {
+/** GitHub Actions OIDC token (needs `id-token: write`). Audience "coldstart" = trusted extract
+ *  job (may post "running"); "coldstart-exec" = execute job (step events only). */
+async function oidcToken(audience) {
   const url = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const tok = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   if (!url || !tok) throw new Error("OIDC not available");
-  const r = await fetch(`${url}&audience=coldstart`, { headers: { authorization: `Bearer ${tok}` } });
+  const r = await fetch(`${url}&audience=${audience}`, { headers: { authorization: `Bearer ${tok}` } });
   if (!r.ok) throw new Error(`OIDC token request ${r.status}`);
   return (await r.json()).value;
 }
 
-let token = null, tokenAt = 0;
+const tokens = {};
 /** Progress callback: live hints only, never final. Failures are logged, not fatal. */
-export async function progress(seq, body) {
+export async function progress(seq, body, audience = "coldstart-exec") {
   if (!API || !JOB_ID) return;
   try {
-    if (!token || Date.now() - tokenAt > 4 * 60 * 1000) { token = await oidcToken(); tokenAt = Date.now(); }
+    const c = tokens[audience];
+    if (!c || Date.now() - c.at > 4 * 60 * 1000) tokens[audience] = { value: await oidcToken(audience), at: Date.now() };
+    const token = tokens[audience].value;
     const r = await fetch(`${API}/api/internal/jobs/${JOB_ID}/progress`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}` },

@@ -187,7 +187,7 @@ async function verifyOidc(env: Env, req: Request) {
   if (!auth.startsWith("Bearer ")) throw new Error("missing token");
   const { payload: c } = await jwtVerify(auth.slice(7), JWKS, {
     issuer: "https://token.actions.githubusercontent.com",
-    audience: "coldstart",
+    audience: ["coldstart", "coldstart-exec"],
   });
   const wf = `${env.RUNNER_REPO}/.github/workflows/${env.WORKFLOW_FILE}@refs/heads/${env.WORKFLOW_REF}`;
   if (c.repository !== env.RUNNER_REPO) throw new Error("repository mismatch");
@@ -222,6 +222,11 @@ async function progress(req: Request, env: Env, id: string) {
   if (!(await runBound(env, id, live.run_id, String(claims.run_id))))
     return json({ error: "run is not bound to this job" }, 403);
   ev.run_url = `https://github.com/${env.RUNNER_REPO}/actions/runs/${claims.run_id}`;
+  // Audience per trust level: only the trusted extract job ("coldstart") may post "running"
+  // (SHA, extraction, plan); the execute job ("coldstart-exec") may post step events only.
+  const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  const allowed = aud.includes("coldstart") ? ["running"] : aud.includes("coldstart-exec") ? ["step"] : [];
+  if (!allowed.includes(ev.event)) return json({ error: `event '${ev.event}' not allowed for this token audience` }, 403);
   if (ev.event === "running") {
     // Keep only typed plan fields; the step list is rendered on a public page.
     if (!/^[0-9a-f]{40}$/.test(String(ev.source_sha))) return json({ error: "bad source_sha" }, 400);
