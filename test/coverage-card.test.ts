@@ -29,7 +29,9 @@ test("complete or skipped coverage keeps today's rules (fixture README verdict s
 
 test("a passing run is not overruled by coverage: the evidence stands", () => {
   const p = { status: "passed", coverage: INCOMPLETE, steps: [{ index: 0, command: "node cli.js", status: "passed", kind: "command" }] };
-  assert.equal(verdictOf(p).outcome, "started");
+  // main's rule decides started vs smoke_passed (HTTP probe); coverage must not change that outcome.
+  assert.equal(verdictOf(p).outcome, verdictOf({ ...p, coverage: null }).outcome);
+  assert.notEqual(verdictOf(p).outcome, "not_verified");
 });
 
 test("sanitizeCoverage keeps typed fields only; unknown verdicts and receipt values are dropped", () => {
