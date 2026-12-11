@@ -34,6 +34,7 @@ const OUTCOME = {
   readme_problem: { cls: "no", lead: "", word: "Did not start cold" },
   needs_tool: { cls: "no", lead: "", word: "Did not start cold" },
   inconclusive_runner: { cls: "unknown", lead: "", word: "Not decided" },
+  not_verified: { cls: "unknown", lead: "", word: "Not verified" },
   no_quickstart: { cls: "unknown", lead: "", word: "No quickstart to run" },
 };
 const titleWord = (p) => (OUTCOME[p.outcome] ? `${OUTCOME[p.outcome].lead}${OUTCOME[p.outcome].word}` : "running");
@@ -41,6 +42,7 @@ const titleWord = (p) => (OUTCOME[p.outcome] ? `${OUTCOME[p.outcome].lead}${OUTC
 function verdictLine(p) {
   if (p.proof) return el("p", { class: "proof-line" }, el("strong", { text: p.proof.text }), p.proof.label ? ` · ${p.proof.label}` : "");
   if (p.outcome === "inconclusive_runner") return el("p", { class: "proof-line", text: `Not decided: ${p.verdict_reason || "our runner could not finish"}. This is not counted against the repository.` });
+  if (p.outcome === "not_verified") return el("p", { class: "proof-line", text: `Not verified: ${p.verdict_reason || "startup not verified"}. This is not counted against the repository.` });
   if (p.outcome === "readme_problem" || p.outcome === "needs_tool") return el("p", { class: "proof-line", text: p.verdict_reason || "" });
   return null;
 }

@@ -52,7 +52,7 @@ function cold(r) {
   if (r.status === "queued") return el("span", { class: "chip", text: "queued" });
   if (r.status === "running") return el("span", { class: "chip running", text: "running" });
   const OUT = { started: ["passed", "started"], steps_passed: ["neutral", "installed / tests passed"], readme_problem: ["failed", "README problem"],
-    needs_tool: ["failed", "needs extra tool"], inconclusive_runner: ["neutral", "not decided"], no_quickstart: ["neutral", "no quickstart"] };
+    needs_tool: ["failed", "needs extra tool"], inconclusive_runner: ["neutral", "not decided"], not_verified: ["neutral", "not verified"], no_quickstart: ["neutral", "no quickstart"] };
   const [cls, t] = OUT[r.outcome] || ["neutral", "not decided"];
   return el("span", { class: `chip ${cls}`, text: t });
 }
