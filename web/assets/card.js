@@ -110,7 +110,7 @@ function prunePanel(p) {
   if (ex.provider === "prune") {
     add("Draft", [ex.routed_model || ex.model || "unknown model", Number.isFinite(ex.latency_ms) ? secs(ex.latency_ms) : null,
       hitText(ex.cache_hit)].filter(Boolean).join(" · "));
-    add("Draft cost", `${usd(ex.cost_usd)} reported by Prune${Number.isFinite(ex.cost_without_prune_usd) ? ` (without Prune: ${usd(ex.cost_without_prune_usd)})` : ""}`);
+    add("Draft cost", `${Number.isFinite(ex.cost_usd) ? `${usd(ex.cost_usd)} reported by Prune` : "not reported by Prune"}${Number.isFinite(ex.cost_without_prune_usd) ? ` (without Prune: ${usd(ex.cost_without_prune_usd)})` : ""}`);
     add("Receipt", ex.receipt_signature ? "receipt header present (not verified by ColdStart)" : "no receipt header returned");
   } else add("Draft", `${PROVIDER_NAME[ex.provider] || ex.provider || "no provider"}: Prune did not answer`);
   if (cov) {
