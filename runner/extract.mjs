@@ -83,7 +83,7 @@ async function openAiCompat(f, name, base, key, model, context, ms) {
   const text = replyText(b);
   const meta = b.prune_metadata ?? {};
   return { json: firstJsonObject(text), model: b.model || b.modelVersion || meta.receipt_model || model,
-           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? meta.provider ?? null };
+           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? null };
 }
 
 async function claude(f, env, context) {

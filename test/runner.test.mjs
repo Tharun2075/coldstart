@@ -57,5 +57,6 @@ test("provider chain: Prune's Gemini-native reply (candidates/parts) is read, th
   const r = await runChain(buildChain({ PRUNE_API_KEY: "k", PRUNE_MODEL: "gemini-3.5-flash-lite" }, "ctx", async () => ok(body)));
   assert.equal(r.name, "prune"); assert.equal(r.r.model, "gemini-3.5-flash-lite");
   assert.equal(r.r.receipt_signature, "pzRVl4qb820Dzz"); assert.equal(r.r.json.steps.length, 1);
+  assert.equal(r.r.routed_model, null); // upstream provider name is not a routed model
   assert.equal(replyText({}), "");
 });
