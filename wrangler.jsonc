@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "coldstart",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "account_id": "6e485ca1c5e455471c967b205a956c6f",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./web",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/c/*", "/run/*"]
+  },
+  "kv_namespaces": [{ "binding": "RUNS", "id": "b9fd9a442e0741518d7cbe7a58fc5009" }],
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+  "vars": {
+    "RUNNER_REPO": "Tharun2075/coldstart",
+    "RUNNER_REPO_ID": "1493046559",
+    "WORKFLOW_FILE": "coldstart-run.yml",
+    "WORKFLOW_REF": "main",
+    "MAX_ACTIVE_JOBS": "4",
+    "MAX_JOBS_PER_IP_HOUR": "6",
+    "MAX_REPO_KB": "204800"
+  }
+}

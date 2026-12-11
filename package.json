@@ -1,0 +1,31 @@
+{
+  "name": "coldstart",
+  "version": "1.0.0",
+  "description": "Paste a repo. ColdStart runs its README quickstart on a clean runner and shows the evidence.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "e2e": "node scripts/e2e.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Tharun2075/coldstart.git"
+  },
+  "keywords": [],
+  "author": "Dr. Tharun Reddy Kandukuri",
+  "license": "MIT",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/Tharun2075/coldstart/issues"
+  },
+  "homepage": "https://github.com/Tharun2075/coldstart#readme",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261209.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
+  },
+  "dependencies": {
+    "jose": "^6.3.1"
+  },
+  "private": true
+}
