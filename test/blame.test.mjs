@@ -54,6 +54,8 @@ test("running a library's own install step inside the library is our fault", () 
 test("an ordinary failing README command blames the README", () => {
   const b = decideBlame(fail("npm install", 1, "npm error Could not resolve dependency:\nnpm error peer webpack@\"^4.1.0\" from vue-loader@15.5.1"));
   assert.equal(b.blame, "readme");
+  assert.match(b.reason, /old dependency versions/);
+  assert.match(decideBlame(fail("pnpm install", 1, "Error: ERR_PNPM_IGNORED_BUILDS")).reason, /pins no pnpm version/);
 });
 
 test("namedIn matches whole words only", () => {

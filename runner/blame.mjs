@@ -19,6 +19,16 @@ const PLAIN = {
   environment: "our runner problem",
 };
 
+/** Plain one-line reasons for common README-side failures (blame stays "readme"). */
+const README_REASONS = [
+  [/ERR_PNPM_IGNORED_BUILDS/, "current pnpm blocks this repo's dependency build scripts; the repo pins no pnpm version"],
+  [/ERESOLVE|Could not resolve dependency/, "npm cannot resolve the repo's old dependency versions on current Node"],
+  [/Missing script/, "package.json has no script with the name the README uses"],
+  [/ModuleNotFoundError|No module named/, "a Python package the README never installs"],
+  [/Cannot find module|ERR_MODULE_NOT_FOUND/, "a Node module the README never installs"],
+  [/(API[_ ]?KEY|token|credentials?)[^\n]*(missing|required|not set|undefined)/i, "the step needs an API key the README does not explain"],
+];
+
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Name of the program the shell or make could not find, or null. */
@@ -75,6 +85,7 @@ export function decideBlame(step, ctx = {}) {
       return { blame: "prerequisite", reason: `needs ${tool}, listed in README prerequisites` };
     return { blame: "readme", reason: `README skips a step: ${tool} is never installed` };
   }
+  for (const [re, why] of README_REASONS) if (re.test(log)) return { blame: "readme", reason: why };
   return { blame: "readme", reason: `README command failed (exit ${step?.exit_code ?? "?"})` };
 }
 
