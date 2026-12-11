@@ -1,0 +1,50 @@
+// Window badge maths, window parsing, and provider chain order with a fake fetch.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DEFAULT_WINDOW, parseWindow, windowBadge } from "../runner/lib.mjs";
+import { buildChain, runChain } from "../runner/extract.mjs";
+
+const W = DEFAULT_WINDOW;
+test("window badge: all inside / before / after / none", () => {
+  assert.equal(windowBadge(["2026-12-12T10:00:00+05:30", "2026-12-11T18:30:00Z"], W).state, "all_in_window");
+  const b = windowBadge(["2026-12-10T00:00:00Z", "2026-12-12T00:00:00Z", "2026-12-13T06:31:00Z", "2026-12-14T00:00:00Z"], W);
+  assert.deepEqual([b.total, b.before, b.inside, b.after, b.state], [4, 1, 1, 2, "outside_window"]);
+  assert.equal(windowBadge(["2026-12-13T06:30:00Z"], W).state, "all_in_window"); // end is inclusive
+  assert.equal(windowBadge([], W).state, "no_commits");
+  // IST offset: 2026-12-12T00:00+05:30 = 2026-12-11T18:30Z, exactly the start
+  assert.equal(windowBadge(["2026-12-12T00:00:00+05:30"], W).before, 0);
+});
+
+test("window parsing: valid range kept, junk or >31 days falls back to default", () => {
+  assert.deepEqual(parseWindow("2026-11-01T00:00:00.000Z..2026-11-02T00:00:00.000Z").start, "2026-11-01T00:00:00.000Z");
+  assert.deepEqual(parseWindow("nonsense"), DEFAULT_WINDOW);
+  assert.deepEqual(parseWindow("2026-01-01T00:00:00Z..2026-03-01T00:00:00Z"), DEFAULT_WINDOW);
+});
+
+const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+const STEPS = '{"steps":[{"title":"t","command":"npm test"}]}';
+test("provider chain: Prune first when PRUNE_API_KEY exists, with receipt", async () => {
+  const urls = [];
+  const f = async (u) => { urls.push(u); return ok({ model: "gemini-3.5-flash-lite", choices: [{ message: { content: STEPS } }],
+    prune_metadata: { receipt_signature: "abcdef0123456789", routed_model: "gemini-3.5-flash-lite" } }); };
+  const chain = buildChain({ PRUNE_API_KEY: "k", PRUNE_MODEL: "gemini-3.5-flash-lite", ANTHROPIC_API_KEY: "c" }, "ctx", f);
+  assert.deepEqual(chain.map((c) => c[0]), ["prune", "claude"]);
+  const r = await runChain(chain);
+  assert.equal(r.name, "prune"); assert.equal(r.r.receipt_signature, "abcdef0123456789");
+  assert.equal(urls.length, 1); assert.match(urls[0], /prune/);
+});
+
+test("provider chain: Prune 429 falls straight through to Claude (one try, no retry)", async () => {
+  const urls = [];
+  const f = async (u) => { urls.push(u);
+    return u.includes("anthropic") ? ok({ model: "claude-haiku-4-5", content: [{ type: "text", text: STEPS }] }) : { ok: false, status: 429 }; };
+  const r = await runChain(buildChain({ PRUNE_API_KEY: "k", ANTHROPIC_API_KEY: "c" }, "ctx", f));
+  assert.equal(r.name, "claude");
+  assert.deepEqual(r.attempts.map((a) => a.outcome), ["prune HTTP 429", "ok"]);
+  assert.equal(urls.length, 2);
+});
+
+test("provider chain: no keys -> empty chain (rule-based fallback, no provider claimed)", async () => {
+  const r = await runChain(buildChain({}, "ctx", async () => { throw new Error("must not call"); }));
+  assert.equal(r.name, null);
+});

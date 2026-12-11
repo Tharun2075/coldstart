@@ -57,36 +57,64 @@ export function truncateReadme(md) {
   return text.slice(0, 24000);
 }
 
-async function openAiCompat(name, base, key, model) {
-  const r = await fetch(`${base}/chat/completions`, {
+// Provider calls take an injectable fetch so the chain order is unit-tested without network.
+// No retries: a 429/5xx or timeout falls through to the next provider at once.
+async function openAiCompat(f, name, base, key, model, context, ms) {
+  const r = await f(`${base}/chat/completions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
     body: JSON.stringify({ model, temperature: 0, max_tokens: 1500,
-      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: CONTEXT }] }),
-    signal: AbortSignal.timeout(60000),
+      messages: [{ role: "system", content: SYSTEM }, { role: "user", content: context }] }),
+    signal: AbortSignal.timeout(ms),
   });
   if (!r.ok) throw new Error(`${name} HTTP ${r.status}`);
   const b = await r.json();
   const text = b.choices?.[0]?.message?.content ?? "";
   const meta = b.prune_metadata ?? {};
   return { json: firstJsonObject(text), model: b.model || model,
-           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? null };
+           receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? meta.provider ?? null };
 }
 
-async function claude() {
-  const model = process.env.CLAUDE_MODEL || "claude-haiku-4-5";
-  const r = await fetch("https://api.anthropic.com/v1/messages", {
+async function claude(f, env, context) {
+  const model = env.CLAUDE_MODEL || "claude-haiku-4-5";
+  const r = await f("https://api.anthropic.com/v1/messages", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-api-key": process.env.ANTHROPIC_API_KEY,
+    headers: { "content-type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY,
                "anthropic-version": "2023-06-01" },
     body: JSON.stringify({ model, max_tokens: 1500, temperature: 0, system: SYSTEM,
-      messages: [{ role: "user", content: CONTEXT }] }),
+      messages: [{ role: "user", content: context }] }),
     signal: AbortSignal.timeout(60000),
   });
   if (!r.ok) throw new Error(`claude HTTP ${r.status}`);
   const b = await r.json();
   const text = (b.content ?? []).filter((c) => c.type === "text").map((c) => c.text).join("");
   return { json: firstJsonObject(text), model: b.model || model };
+}
+
+/** Ordered provider chain: Prune (if PRUNE_API_KEY) -> Featherless (key + model) -> Claude. */
+export function buildChain(env, context, f = fetch) {
+  const chain = [];
+  if (env.PRUNE_API_KEY) chain.push(["prune", () => openAiCompat(f, "prune", env.PRUNE_BASE_URL || "https://api.withprune.com/v1", env.PRUNE_API_KEY, env.PRUNE_MODEL || "auto", context, 25000)]);
+  if (env.FEATHERLESS_API_KEY && env.FEATHERLESS_MODEL) chain.push(["featherless", () => openAiCompat(f, "featherless", "https://api.featherless.ai/v1", env.FEATHERLESS_API_KEY, env.FEATHERLESS_MODEL, context, 45000)]);
+  if (env.ANTHROPIC_API_KEY) chain.push(["claude", () => claude(f, env, context)]);
+  return chain;
+}
+
+/** Try each provider once; the first answer with a steps array wins. Never names a provider that did not answer. */
+export async function runChain(chain, log = () => {}) {
+  const attempts = [];
+  for (const [name, fn] of chain) {
+    try {
+      const r = await fn();
+      if (!Array.isArray(r.json?.steps)) throw new Error(`${name} returned no steps JSON`);
+      attempts.push({ provider: name, outcome: "ok" });
+      return { name, r, attempts };
+    } catch (e) {
+      attempts.push({ provider: name, outcome: String(e.message).slice(0, 200) });
+      log(`provider ${name} failed: ${e.message}`);
+    }
+  }
+  return { name: null, r: null, attempts };
 }
 
 const SERVER_RE = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview)\b|^\s*(npx\s+)?(vite|next\s+dev|serve)\b|http\.server|flask\s+run|uvicorn\b|manage\.py\s+runserver|streamlit\s+run|gunicorn\b/;
@@ -194,24 +222,15 @@ async function main() {
     plan.readme_url = `https://github.com/${m[1]}/${m[2]}/blob/${plan.sha}/README.md`;
     CONTEXT = `Repository: ${m[1]}/${m[2]}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`;
 
-    const chain = [];
-    if (process.env.PRUNE_API_KEY) chain.push(["prune", () => openAiCompat("prune", "https://api.withprune.com/v1", process.env.PRUNE_API_KEY, process.env.PRUNE_MODEL || "auto")]);
-    if (process.env.FEATHERLESS_API_KEY && process.env.FEATHERLESS_MODEL) chain.push(["featherless", () => openAiCompat("featherless", "https://api.featherless.ai/v1", process.env.FEATHERLESS_API_KEY, process.env.FEATHERLESS_MODEL)]);
-    if (process.env.ANTHROPIC_API_KEY) chain.push(["claude", claude]);
-    for (const [name, fn] of chain) {
-      try {
-        const r = await fn();
-        const v = validateSteps(markServers(onlyFromReadme(r.json?.steps ?? [], readme, plan.rejected), readme));
-        plan.extraction = { ...plan.extraction, provider: name, model: r.model,
-          ...(r.receipt_signature ? { receipt_signature: r.receipt_signature } : {}),
-          ...(r.routed_model ? { routed_model: r.routed_model } : {}) };
-        plan.extraction.attempts.push({ provider: name, outcome: "ok" });
-        plan.steps = v.steps; plan.rejected.push(...v.rejected);
-        break;
-      } catch (e) {
-        plan.extraction.attempts.push({ provider: name, outcome: String(e.message).slice(0, 200) });
-        log(`provider ${name} failed: ${e.message}`);
-      }
+    const won = await runChain(buildChain(process.env, CONTEXT), log);
+    plan.extraction.attempts.push(...won.attempts);
+    if (won.name) {
+      const r = won.r;
+      const v = validateSteps(markServers(onlyFromReadme(r.json.steps, readme, plan.rejected), readme));
+      plan.extraction = { ...plan.extraction, provider: won.name, model: r.model,
+        ...(r.receipt_signature ? { receipt_signature: r.receipt_signature } : {}),
+        ...(r.routed_model ? { routed_model: r.routed_model } : {}) };
+      plan.steps = v.steps; plan.rejected.push(...v.rejected);
     }
     if (!plan.extraction.provider) {
       const v = validateSteps(markServers(ruleBased(readme, m[2]), readme));
