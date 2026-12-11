@@ -20,6 +20,7 @@
     "WORKFLOW_REF": "main",
     "MAX_ACTIVE_JOBS": "4",
     "MAX_JOBS_PER_IP_HOUR": "12",
+    "MAX_DISPATCH_PER_HOUR": "60",
     "MAX_REPO_KB": "204800"
   }
   // No cron: the free plan account already uses its 5 cron triggers. Waiting jobs are

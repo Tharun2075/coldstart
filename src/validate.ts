@@ -27,6 +27,7 @@ export function startedCold(status: string): "yes" | "no" | "incomplete" | null 
 }
 
 
+const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}\//;
 export const JPEG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 export const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : null);
 const int = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
@@ -46,6 +47,9 @@ export function sanitizeSteps(steps: any[]) {
     log_tail: (str(s?.log_tail, 1_000_000) ?? "").slice(-MAX_LOG),
     screenshot: typeof s?.screenshot === "string" && JPEG_RE.test(s.screenshot) ? s.screenshot : null,
     ran_in: typeof s?.ran_in === "string" && /^[~/][\w./@+-]*$/.test(s.ran_in) ? s.ran_in.slice(0, 200) : null,
+    // Readiness proof for server steps: the HTTP code our probe got and the loopback URL that answered.
+    http_status: s?.kind === "server" && Number.isInteger(s?.http_status) && s.http_status >= 100 && s.http_status < 600 ? s.http_status : null,
+    ready_url_hit: s?.kind === "server" && typeof s?.ready_url_hit === "string" && LOOPBACK_RE.test(s.ready_url_hit) ? s.ready_url_hit.slice(0, 200) : null,
   }));
 }
 
@@ -103,42 +107,96 @@ export type Blame = (typeof BLAMES)[number];
 /** Blame decided by the trusted publish job's rules; anything else is unknown. */
 export const blameOf = (ff: any): Blame | null => (BLAMES.includes(ff?.blame) ? ff.blame : null);
 
-/** Honest counts for the landing page: an environment fault (ours) is never counted against the repo.
- *  Runner problems = failures we blame on our runner + runs that ended incomplete. */
-export function galleryCounts(rows: { status?: string; started_cold: string | null; first_failure?: any; provider?: string | null }[]) {
-  const failed = rows.filter((r) => r.started_cold === "no");
-  const by = (b: Blame) => failed.filter((r) => blameOf(r.first_failure) === b).length;
-  return { total: rows.length, started_cold: rows.filter((r) => r.started_cold === "yes").length,
-    readme_problem: failed.filter((r) => { const b = blameOf(r.first_failure); return b === "readme" || b === null; }).length,
-    needs_tool: by("prerequisite"),
-    runner_problem: by("environment") + rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no" && r.status !== "no_quickstart").length,
-    no_quickstart: rows.filter((r) => r.status === "no_quickstart").length,
-    failed_cold: failed.length,
-    incomplete: rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no").length,
+// ---------- outcome model (P4) ----------
+export const OUTCOMES = ["started", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "no_quickstart"] as const;
+export type Outcome = (typeof OUTCOMES)[number];
+export type StartedCold = "yes" | "no" | "unknown" | "not_applicable" | null;
+export interface Proof { kind: "server" | "cli" | "tests" | "installed"; text: string; label?: string }
+
+const INSTALL_PART = /^(?:sudo\s+)?(?:(?:npm|pnpm|yarn|bun)\s+(?:i|install|ci|add|run build|build)\b|(?:yarn|pnpm i)$|(?:pip3?|uv pip|pipx)\s+install\b|python3?\s+-m\s+pip\s+install\b|uv\s+(?:sync|add|tool install)\b|poetry\s+install\b|pipenv\s+install\b|conda\s+install\b|go\s+(?:install|get|mod download|build)\b|cargo\s+(?:install|build|fetch)\b|bundle\s+install\b|make(?:\s+[\w-]*(?:install|deps|dependencies|setup|build)[\w-]*)?$|(?:apt(?:-get)?|brew)\s+install\b)/i;
+const TEST_PART = /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|(?:python3?\s+-m\s+)?pytest\b|go\s+test\b|cargo\s+test\b|make\s+(?:test|check)\b|tox\b|npx\s+(?:jest|vitest)\b)/i;
+const NEUTRAL_PART = /^(?:cd|mkdir|cp|mv|rm|touch|export|echo|ls|source|\.|chmod|git\s+clone|cat)\b/i;
+/** install | test | neutral | run for one README command (chained parts: the "strongest" part wins). */
+export function commandKind(cmd: string): "install" | "test" | "neutral" | "run" {
+  const parts = String(cmd).split(/&&|;|\|\|/).map((x) => x.trim().replace(/^\$\s+/, "")).filter(Boolean);
+  if (parts.some((x) => !INSTALL_PART.test(x) && !TEST_PART.test(x) && !NEUTRAL_PART.test(x))) return "run";
+  if (parts.some((x) => TEST_PART.test(x))) return "test";
+  if (parts.some((x) => INSTALL_PART.test(x))) return "install";
+  return "neutral";
+}
+
+/**
+ * The one verdict every page shows, derived from the stored run (also for cards written before P4).
+ * Only readme_problem and needs_tool are "did not start cold" (started_cold "no"); a runner fault or an
+ * unfinished run is "Not decided" (started_cold "unknown") and never counts against the repository.
+ */
+export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null }):
+  { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
+  const st = p?.status ?? "";
+  if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
+  if (st === "no_quickstart") return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: null };
+  if (st === "passed") {
+    const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed");
+    const srv = steps.find((x: any) => x.kind === "server");
+    if (srv) {
+      const url = srv.ready_url_hit || srv.ready_url || "the local URL";
+      return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "server",
+        text: Number.isInteger(srv.http_status) ? `server answered HTTP ${srv.http_status} at ${url}` : `server answered (HTTP below 500) at ${url}` } };
+    }
+    const kinds = steps.map((x: any) => commandKind(x.command ?? ""));
+    const last = [...steps].reverse().find((x: any, i: number) => kinds[steps.length - 1 - i] === "run");
+    if (last) return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "cli",
+      text: `${kinds.includes("install") ? "install + " : ""}${String(last.command).slice(0, 120)} exited 0`,
+      label: "library/CLI: smoke check, not an app start" } };
+    const tests = kinds.includes("test");
+    return { outcome: "steps_passed", started_cold: "not_applicable", reason: null, proof: { kind: tests ? "tests" : "installed",
+      text: tests ? "installed / tests passed: the README's install and test commands exited 0; nothing was started"
+        : "installed: the README's install commands exited 0; nothing was started" } };
+  }
+  const b = st === "failed" ? blameOf(p.first_failure) : null;
+  if (b === "readme") return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+  if (b === "prerequisite") return { outcome: "needs_tool", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+  const why = b === "environment" ? str(p.first_failure?.reason, 300)
+    : st === "failed" ? "our runner could not decide who is at fault (no recorded blame)"
+    : `our runner could not finish the run${p.error ? `: ${String(p.error).slice(0, 200)}` : ""}`;
+  return { outcome: "inconclusive_runner", started_cold: "unknown", proof: null, reason: why };
+}
+
+/** Honest counts by outcome. inconclusive_runner is never counted against a repository.
+ *  Legacy keys kept for older clients: started_cold = started, failed_cold = readme_problem + needs_tool,
+ *  runner_problem = incomplete = inconclusive_runner. */
+export function galleryCounts(rows: { outcome?: string | null; provider?: string | null }[]) {
+  const n = (o: Outcome) => rows.filter((r) => r.outcome === o).length;
+  const c = { total: rows.length, started: n("started"), steps_passed: n("steps_passed"), readme_problem: n("readme_problem"),
+    needs_tool: n("needs_tool"), inconclusive_runner: n("inconclusive_runner"), no_quickstart: n("no_quickstart"),
     answered_by_prune: rows.filter((r) => r.provider === "prune").length };
+  return { ...c, started_cold: c.started, failed_cold: c.readme_problem + c.needs_tool, runner_problem: c.inconclusive_runner,
+    incomplete: c.inconclusive_runner };
 }
 
 /** Fueler proof-of-work export for one finished card. Text only; ColdStart never posts to Fueler. */
 export function fuelerExport(p: any, origin: string) {
   const repo = `${p?.repo?.owner}/${p?.repo?.name}`;
   const sha = typeof p?.repo?.sha === "string" ? p.repo.sha : null;
-  const verdict = p?.started_cold ?? null;
+  const v = verdictOf(p);
+  const verdict = v.started_cold;
   const ff = p?.first_failure ?? null;
   const first_failure = ff ? { step: Number(ff.index) + 1, command: String(ff.command ?? ""), exit_code: ff.exit_code ?? null } : null;
   const card_url = `${origin}/c/${p.job_id}`;
-  const word = verdict === "yes" ? "starts cold" : verdict === "no" ? "fails cold" : "incomplete run";
+  const word = v.outcome === "started" ? "starts cold" : verdict === "no" ? "fails cold" : v.outcome === "steps_passed" ? "installs (nothing started)"
+    : v.outcome === "no_quickstart" ? "has no quickstart" : "not decided";
   const title = `ColdStart check: ${repo} ${word}`;
   const lines = [
     `### ${title}`,
     ``,
     `- Repository: https://github.com/${repo}${sha ? ` at commit ${sha.slice(0, 12)}` : ""}`,
-    `- Verdict: started cold **${verdict ?? "unknown"}** (README quickstart run on a clean GitHub Actions machine)`,
+    `- Verdict: ${v.outcome ?? "running"}, started cold **${verdict ?? "unknown"}**${v.proof ? ` (${v.proof.text})` : ""} (README quickstart run on a clean GitHub Actions machine)`,
     `- Steps run: ${(p?.steps ?? []).length}`,
     first_failure ? `- First failure: step ${first_failure.step}, \`${first_failure.command}\` exited ${first_failure.exit_code ?? "without a code"}` : `- First failure: none`,
     `- Evidence card: ${card_url}`,
   ];
   return {
-    schema: "coldstart.fueler.v1", title, repo, repo_url: `https://github.com/${repo}`, sha, verdict,
+    schema: "coldstart.fueler.v1", title, repo, repo_url: `https://github.com/${repo}`, sha, verdict, outcome: v.outcome,
     status: p?.status ?? null, first_failure, card_url, finished_at: p?.updated_at ?? null,
     markdown: lines.join("\n"),
     add_to_fueler: "https://fueler.io",

@@ -1,6 +1,7 @@
 // ColdStart Worker: serves the static UI and the JSON API from one origin.
 // No LLM calls and no repository execution happen here; the Worker only
 // validates, enqueues (workflow_dispatch), verifies callbacks and serves state.
+import { publicCard, publicRow, withSecurityHeaders } from "./public";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
 import { admit, memo } from "./batch";
@@ -23,6 +24,7 @@ export interface Env {
   WORKFLOW_REF: string;
   MAX_ACTIVE_JOBS: string;
   MAX_JOBS_PER_IP_HOUR: string;
+  MAX_DISPATCH_PER_HOUR?: string;
   MAX_REPO_KB: string;
 }
 
@@ -116,7 +118,7 @@ const RATE_MSG = (left: number) => `You have started many runs this hour${left ?
 
 /** Dispatch waiting jobs while fewer than MAX_ACTIVE_JOBS hold a runner. Safe to call often. */
 async function pump(env: Env) {
-  const claimed = await store(env).claimWaiting(Number(env.MAX_ACTIVE_JOBS));
+  const claimed = await store(env).claimWaiting(Number(env.MAX_ACTIVE_JOBS), Number(env.MAX_DISPATCH_PER_HOUR || 60));
   await Promise.all(claimed.map(async (p) => {
     await kvPut(env, p);
     const d = await dispatch(env, p.job_id, p.repo.url, `${p.window.start}..${p.window.end}`);
@@ -190,22 +192,7 @@ async function createBatch(req: Request, env: Env, origin: string) {
     jobs: res.job_ids.length, rejected }, 202);
 }
 
-/** Compact row for tables and the gallery (no logs, no screenshots). */
-function summary(p: Payload, ahead = 0) {
-  const ff = p.first_failure;
-  return {
-    job_id: p.job_id, repo: `${p.repo.owner}/${p.repo.name}`, repo_url: p.repo.url, sha: p.repo.sha,
-    status: p.status, started_cold: p.started_cold, ahead,
-    first_failure: ff ? { index: ff.index, command: ff.command, exit_code: ff.exit_code, status: ff.status,
-      line: String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
-      blame: blameOf(ff), reason: str(ff.reason, 200) } : null,
-    machine: str((p as any).machine, 300),
-    steps: (p.steps ?? []).map((s: any) => ({ command: s.command, status: s.status ?? "pending" })),
-    commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
-    provider: (p.extraction as any)?.provider ?? null, model: (p.extraction as any)?.model ?? null,
-    has_screenshot: !!p.final_screenshot, card_url: p.card_url, updated_at: p.updated_at,
-  };
-}
+const summary = publicRow; // allowlisted public row (src/public.ts)
 
 async function getBatch(env: Env, id: string, ctx: ExecutionContext) {
   const b = await store(env).getBatch(id);
@@ -214,8 +201,7 @@ async function getBatch(env: Env, id: string, ctx: ExecutionContext) {
   if (rows.some((r) => r.status === "waiting")) ctx.waitUntil(pump(env));
   const done = rows.filter((r) => TERMINAL.includes(r.status));
   return json({ batch_id: b.batch_id, created_at: b.created_at, window: b.window, rejected: b.rejected, rows,
-    counts: { total: rows.length, finished: done.length, started_cold: done.filter((r) => r.started_cold === "yes").length,
-      failed_cold: done.filter((r) => r.started_cold === "no").length, waiting: rows.filter((r) => r.status === "waiting").length } });
+    counts: { ...galleryCounts(done), total: rows.length, finished: done.length, waiting: rows.filter((r) => r.status === "waiting").length } });
 }
 
 // ---------- gallery ----------
@@ -294,13 +280,13 @@ async function getJob(env: Env, id: string, ctx: ExecutionContext) {
   const s = store(env);
   let j = await s.getJob(id);
   if (!j) return json({ error: "No such job." }, 404);
-  if (j.payload.status === "waiting") { ctx.waitUntil(pump(env)); return json({ ...j.payload, ahead: j.ahead }); }
+  if (j.payload.status === "waiting") { ctx.waitUntil(pump(env)); return json(publicCard(j.payload, j.ahead)); }
   if (j.expired) await kvPut(env, j.payload);
   if (!j.run_id && !TERMINAL.includes(j.payload.status) && Date.now() - j.created_ms > 15000) {
     const run = await resolveRun(env, id);
     if (run) { const p = await s.setRun(id, run.id, run.url); if (p) j = { ...j, payload: p }; }
   }
-  return json(j.payload);
+  return json(publicCard(j.payload));
 }
 
 // ---------- GET /api/cards/:id ----------
@@ -313,7 +299,7 @@ async function getCard(env: Env, id: string) {
   // Never serve a stale snapshot over newer live state.
   const best = live && (!kv || live.payload.state_version > kv.state_version) ? live.payload : kv!;
   const terminal = TERMINAL.includes(best.status);
-  return json(best, 200, terminal ? { "cache-control": "public, max-age=30" } : {});
+  return json(publicCard(best), 200, terminal ? { "cache-control": "public, max-age=30" } : {});
 }
 
 // ---------- GET /api/cards/:id/fueler.json ----------
@@ -433,6 +419,11 @@ export default {
     ctx.waitUntil(pump(env)); // dispatch queued batch jobs even when nobody is polling
   },
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    return withSecurityHeaders(await route(req, env, ctx));
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
     const p = url.pathname;
     try {
@@ -459,5 +450,4 @@ export default {
       console.error("unhandled", String(e));
       return json({ error: "Internal error" }, 500);
     }
-  },
-} satisfies ExportedHandler<Env>;
+}

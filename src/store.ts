@@ -3,8 +3,8 @@
 // A single instance ("global") serialises every write, and transactionSync gives
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
-import { casCard, findOpenJob, refundQuota, reserveQuota } from "./db";
-import { cleanStepEvent, finalBindingError, sanitizeChecks, startedCold, TERMINAL } from "./validate";
+import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDispatch } from "./db";
+import { cleanStepEvent, finalBindingError, sanitizeChecks, verdictOf, TERMINAL } from "./validate";
 export { TERMINAL };
 
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
@@ -19,7 +19,7 @@ export interface Payload {
   schema_version: 1;
   job_id: string;
   status: string;
-  started_cold: "yes" | "no" | "incomplete" | null;
+  started_cold: string | null; // "yes" | "no" | "unknown" | "not_applicable" | null (verdictOf)
   state_version: number;
   repo: { url: string; owner: string; name: string; sha: string | null; commit_date: string | null };
   extraction: Record<string, unknown> | null;
@@ -68,6 +68,7 @@ export class Store extends DurableObject {
         window_json TEXT NOT NULL, job_ids_json TEXT NOT NULL, rejected_json TEXT NOT NULL, ip_hash TEXT);
       CREATE TABLE IF NOT EXISTS rate(ip_hash TEXT NOT NULL, hour INTEGER NOT NULL,
         n INTEGER NOT NULL, PRIMARY KEY(ip_hash, hour));
+      CREATE TABLE IF NOT EXISTS dispatch(hour INTEGER PRIMARY KEY, n INTEGER NOT NULL);
     `);
   }
 
@@ -80,7 +81,7 @@ export class Store extends DurableObject {
     const now = new Date().toISOString();
     p.state_version = (row.state_version as number) + 1;
     p.updated_at = now;
-    p.started_cold = startedCold(p.status);
+    p.started_cold = verdictOf(p).started_cold;
     const sets = ["status=?", "state_version=?", "payload_json=?", "updated_at=?"];
     const vals: any[] = [p.status, p.state_version, JSON.stringify(p), now];
     for (const [k, v] of Object.entries(extra)) { sets.push(`${k}=?`); vals.push(v); }
@@ -140,14 +141,17 @@ export class Store extends DurableObject {
 
   /** Move the oldest waiting jobs to "queued" while fewer than max_active hold a runner. The caller
    *  dispatches exactly the returned jobs; the claim is atomic, so no job is dispatched twice. */
-  claimWaiting(max_active: number) {
+  claimWaiting(max_active: number, max_per_hour = Infinity) {
     const now = Date.now();
     return this.ctx.storage.transactionSync(() => {
       this.expireStale(now);
       const active = this.one(`SELECT COUNT(*) AS c FROM runs WHERE ${ACTIVE}`)!.c as number;
-      const free = max_active - active;
+      // Global abuse budget: at most max_per_hour dispatches per clock hour across all IPs; the rest wait.
+      const hour = Math.floor(now / 3_600_000);
+      const free = Math.min(max_active - active, dispatchLeft(this.sql, hour, max_per_hour));
       if (free <= 0) return [];
       const rows = this.sql.exec(`SELECT * FROM runs WHERE status='waiting' ORDER BY created_ms LIMIT ?`, free).toArray() as Row[];
+      takeDispatch(this.sql, hour, rows.length);
       return rows.map((row) => {
         const p = JSON.parse(row.payload_json) as Payload;
         p.status = "queued";
@@ -311,7 +315,7 @@ export class Store extends DurableObject {
         const key = `${row.repo_key}@${p.repo.sha}`;
         const base = (row.base_card_version as number | null) ?? 0;
         const now = new Date().toISOString();
-        const cand = { ...p, state_version: (row.state_version as number) + 1, started_cold: startedCold(p.status) };
+        const cand = { ...p, state_version: (row.state_version as number) + 1, started_cold: verdictOf(p).started_cold };
         const won = casCard(this.sql, key, base, job_id, JSON.stringify(cand), now);
         if (!won) {
           // Stale or racing writer: casCard kept the winning payload and flagged it for a human.

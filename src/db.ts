@@ -43,3 +43,14 @@ export function casCard(sql: Sql, key: string, base: number, job_id: string, can
   if (!won) sql.exec(`UPDATE cards SET needs_review=1, updated_at=? WHERE card_key=?`, now, key);
   return won;
 }
+
+/** Global dispatch budget: runs started this hour across ALL callers (one Durable Object, so one count). */
+export function dispatchLeft(sql: Sql, hour: number, max: number): number {
+  const r = sql.exec(`SELECT n FROM dispatch WHERE hour=?`, hour).toArray();
+  return Math.max(0, max - ((r[0]?.n as number) ?? 0));
+}
+export function takeDispatch(sql: Sql, hour: number, n: number) {
+  if (n <= 0) return;
+  sql.exec(`INSERT INTO dispatch(hour,n) VALUES(?,?) ON CONFLICT(hour) DO UPDATE SET n=n+?`, hour, n, n);
+  sql.exec(`DELETE FROM dispatch WHERE hour < ?`, hour - 24);
+}

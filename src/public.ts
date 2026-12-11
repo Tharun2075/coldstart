@@ -1,0 +1,100 @@
+// Public projections and response headers (P4 step 5b, ArgosX scan).
+// Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
+// when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
+// batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
+import { blameOf, str, verdictOf } from "./validate.ts";
+
+/** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
+export function scrubPaths(s: unknown): string {
+  return String(s ?? "").replace(/\/home\/(?:runner|coldstart)(?=\/|\b)/g, "~").replace(/\/Users\/[\w.-]+(?=\/)/g, "~");
+}
+const scrubbed = (v: unknown, n: number) => (typeof v === "string" ? scrubPaths(v).slice(0, n) : null);
+const evidenceLines = (v: unknown) => (Array.isArray(v) ? v.slice(0, 3)
+  .filter((l) => Number.isInteger(l?.n) && typeof l?.text === "string")
+  .map((l) => ({ n: l.n as number, text: scrubPaths(l.text).slice(0, 200) })) : []);
+
+function publicStep(s: any) {
+  return {
+    index: s?.index, title: str(s?.title, 200), command: scrubbed(s?.command, 1000), cwd: str(s?.cwd, 200), kind: s?.kind,
+    ready_url: str(s?.ready_url, 200), ready_url_hit: str(s?.ready_url_hit, 200),
+    http_status: Number.isInteger(s?.http_status) ? s.http_status : null,
+    status: s?.status ?? "pending", exit_code: Number.isInteger(s?.exit_code) ? s.exit_code : null,
+    duration_ms: Number.isInteger(s?.duration_ms) ? s.duration_ms : null,
+    log_tail: scrubPaths(s?.log_tail ?? ""), screenshot: typeof s?.screenshot === "string" ? s.screenshot : null,
+  };
+}
+
+function publicFailure(f: any) {
+  if (!f) return null;
+  return {
+    index: Number.isInteger(f.index) ? f.index : 0, title: str(f.title, 200), command: scrubbed(f.command, 1000),
+    exit_code: Number.isInteger(f.exit_code) ? f.exit_code : null, status: str(f.status, 20),
+    log: scrubbed(f.log, 4000), suggestion: scrubbed(f.suggestion, 300),
+    blame: blameOf(f), reason: scrubbed(f.reason, 300), blame_note: scrubbed(f.blame_note, 300),
+    evidence: evidenceLines(f.evidence), evidence_note: scrubbed(f.evidence_note, 300),
+  };
+}
+
+/** GET /api/cards/:id and GET /api/jobs/:id: what card.js renders, nothing more. */
+export function publicCard(p: any, ahead?: number) {
+  const v = verdictOf(p);
+  const ex = p?.extraction ?? null;
+  return {
+    job_id: p.job_id, status: p.status, state_version: p.state_version,
+    outcome: v.outcome, started_cold: v.started_cold, proof: v.proof, verdict_reason: v.reason ? scrubPaths(v.reason) : null,
+    ...(ahead !== undefined ? { ahead } : {}),
+    repo: { url: p.repo?.url, owner: p.repo?.owner, name: p.repo?.name, sha: p.repo?.sha ?? null },
+    window: p.window ?? null, checks: p.checks ?? null,
+    // Evidence: who extracted the steps (Prune receipt fields are the Prune-track proof).
+    extraction: ex ? { provider: str(ex.provider, 40), model: str(ex.model, 120), routed_model: str(ex.routed_model, 120),
+      gateway_provider: str(ex.gateway_provider, 40), cache_hit: typeof ex.cache_hit === "boolean" ? ex.cache_hit : null,
+      latency_ms: Number.isFinite(ex.latency_ms) ? ex.latency_ms : null, receipt_signature: str(ex.receipt_signature, 16),
+      readme_url: str(ex.readme_url, 300) } : null,
+    steps: (p.steps ?? []).map(publicStep),
+    first_failure: publicFailure(p.first_failure),
+    final_screenshot: typeof p.final_screenshot === "string" ? p.final_screenshot : null,
+    // Evidence: the public GitHub Actions log anyone can open to check this card.
+    run_url: typeof p.run_url === "string" && p.run_url.startsWith("https://github.com/") ? p.run_url : null,
+    machine: str(p.machine, 300), error: scrubbed(p.error, 2000), needs_review: !!p.needs_review, updated_at: p.updated_at,
+  };
+}
+
+/** Compact row for the gallery and batch tables (no logs, no screenshots, no internal ids). */
+export function publicRow(p: any, ahead = 0) {
+  const v = verdictOf(p);
+  const ff = p.first_failure;
+  return {
+    job_id: p.job_id, repo: `${p.repo.owner}/${p.repo.name}`, repo_url: p.repo.url, sha: p.repo.sha,
+    status: p.status, outcome: v.outcome, started_cold: v.started_cold, proof: v.proof,
+    verdict_reason: v.reason ? scrubPaths(v.reason).slice(0, 200) : null, ahead,
+    first_failure: ff ? { index: ff.index, command: scrubbed(ff.command, 300), exit_code: ff.exit_code ?? null, status: str(ff.status, 20),
+      line: scrubPaths(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")).trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
+      blame: blameOf(ff), reason: scrubbed(ff.reason, 200) } : null,
+    steps: (p.steps ?? []).map((s: any) => ({ command: scrubbed(s.command, 300), status: s.status ?? "pending" })),
+    commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
+    provider: p.extraction?.provider ?? null, has_screenshot: !!p.final_screenshot, updated_at: p.updated_at,
+  };
+}
+
+// Google Fonts is the one outside origin (brand typefaces); no inline script or style anywhere.
+export const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:", "connect-src 'self'",
+  "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+].join("; ");
+export const SECURITY_HEADERS: Record<string, string> = {
+  "content-security-policy": CSP,
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "accelerometer=(), autoplay=(), camera=(), clipboard-read=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()",
+  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "cross-origin-opener-policy": "same-origin",
+};
+
+/** One wrapper for every Worker response (API and static assets). */
+export function withSecurityHeaders(res: Response): Response {
+  const out = new Response(res.body, res); // asset responses are immutable; copy before editing headers
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) out.headers.set(k, v);
+  return out;
+}
