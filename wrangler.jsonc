@@ -8,7 +8,7 @@
   "assets": {
     "directory": "./web",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/c/*", "/run/*"]
+    "run_worker_first": true
   },
   "kv_namespaces": [{ "binding": "RUNS", "id": "b9fd9a442e0741518d7cbe7a58fc5009" }],
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },

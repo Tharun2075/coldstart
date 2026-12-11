@@ -186,3 +186,9 @@ test("a gallery document stored before the allowlist is cut to the public row ke
   const doc = publicGalleryDoc({ generated_at: "x", counts: { total: 1 }, rows: [{ job_id: "abcd", repo: "a/b", card_url: "https://x/c/abcd", machine: "m", run_url: "u", model: "q", ip_hash: "h" }] });
   assert.deepEqual(Object.keys(doc.rows[0]).sort(), ["job_id", "repo"]);
 });
+
+test("every response goes through the Worker (static pages too), so the header wrapper covers the whole site", async () => {
+  const { readFileSync } = await import("node:fs");
+  const w = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  assert.match(w, /"run_worker_first":\s*true/, "static assets must not bypass withSecurityHeaders");
+});
