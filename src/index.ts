@@ -5,7 +5,7 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
 import { admit, memo } from "./batch";
 import { allowedEvents, verifyHmacParts } from "./auth";
-import { JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
+import { galleryCounts, JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
 
 export { Store };
 
@@ -216,6 +216,46 @@ async function getBatch(env: Env, id: string, ctx: ExecutionContext) {
       failed_cold: done.filter((r) => r.started_cold === "no").length, waiting: rows.filter((r) => r.status === "waiting").length } });
 }
 
+// ---------- gallery ----------
+const GALLERY_KEY = "gallery:v1";
+const GALLERY_STATUSES = ["passed", "failed", "incomplete", "no_quickstart"]; // finished real runs only
+const MAX_GALLERY = 40;
+
+/** Admin only: freeze the listed finished jobs into one KV document the landing page reads. */
+async function buildGallery(req: Request, env: Env) {
+  if (!(await isAdmin(env, req))) return json({ error: "Admin token required." }, 401);
+  let body: any;
+  try { body = await req.json(); } catch { return json({ error: "Send JSON: {\"job_ids\": [...]}" }, 400); }
+  const ids: string[] = [...new Set<string>((Array.isArray(body?.job_ids) ? body.job_ids : []).map(String))]
+    .filter((x: string) => /^[a-z0-9-]{4,40}$/.test(x)).slice(0, MAX_GALLERY);
+  if (!ids.length) return json({ error: "No job ids." }, 400);
+  const s = store(env);
+  const rows: ReturnType<typeof summary>[] = [];
+  const skipped: { job_id: string; status: string | null }[] = [];
+  for (const id of ids) {
+    const j = await s.getJob(id);
+    if (j && GALLERY_STATUSES.includes(j.payload.status)) rows.push(summary(j.payload));
+    else skipped.push({ job_id: id, status: j?.payload.status ?? null });
+  }
+  // One row per repository: keep the newest finished run.
+  const byRepo = new Map<string, ReturnType<typeof summary>>();
+  for (const r of rows) { const k = r.repo.toLowerCase(); const o = byRepo.get(k); if (!o || o.updated_at < r.updated_at) byRepo.set(k, r); }
+  const list = [...byRepo.values()].sort((a, b) => a.repo.localeCompare(b.repo));
+  const doc = { generated_at: new Date().toISOString(), counts: galleryCounts(list), rows: list };
+  await env.RUNS.put(GALLERY_KEY, JSON.stringify(doc));
+  return json({ ok: true, counts: doc.counts, skipped });
+}
+
+/** Public, cacheable: KV document, else the static copy shipped with the site, else empty. */
+async function getGallery(env: Env, url: URL) {
+  const hdr = { "cache-control": "public, max-age=60" };
+  const kv = await env.RUNS.get(GALLERY_KEY).catch(() => null);
+  if (kv) return new Response(kv, { headers: { "content-type": "application/json; charset=utf-8", ...hdr } });
+  const st = await env.ASSETS.fetch(new URL("/assets/gallery.json", url)).catch(() => null);
+  if (st && st.ok) return new Response(await st.text(), { headers: { "content-type": "application/json; charset=utf-8", ...hdr } });
+  return json({ generated_at: null, counts: galleryCounts([]), rows: [] }, 200, hdr);
+}
+
 async function dispatch(env: Env, job_id: string, repo_url: string, window: string):
   Promise<{ ok: true; run_id?: string; run_url?: string } | { ok: false; status: number; error: string }> {
   const path = `/repos/${env.RUNNER_REPO}/actions/workflows/${env.WORKFLOW_FILE}/dispatches`;
@@ -386,6 +426,8 @@ export default {
       if (p === "/api/health" && req.method === "GET") return health(env);
       if (p === "/api/jobs" && req.method === "POST") return createJob(req, env, url.origin, ctx);
       if (p === "/api/batches" && req.method === "POST") return createBatch(req, env, url.origin);
+      if (p === "/api/gallery" && req.method === "GET") return getGallery(env, url);
+      if (p === "/api/admin/gallery" && req.method === "POST") return buildGallery(req, env);
       let m = /^\/api\/jobs\/([a-z0-9-]{4,40})$/.exec(p);
       if (m && req.method === "GET") return getJob(env, m[1], ctx);
       m = /^\/api\/batches\/(b[a-z0-9]{4,40})$/.exec(p);

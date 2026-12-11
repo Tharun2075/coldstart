@@ -96,3 +96,10 @@ export function parseRepoUrl(raw: unknown): [string, string] | null {
   if (!m || m[2] === "." || m[2] === "..") return null;
   return [m[1], m[2]];
 }
+
+/** Counts shown on the landing page ("14 of 24 started cold"). */
+export function galleryCounts(rows: { started_cold: string | null }[]) {
+  return { total: rows.length, started_cold: rows.filter((r) => r.started_cold === "yes").length,
+    failed_cold: rows.filter((r) => r.started_cold === "no").length,
+    incomplete: rows.filter((r) => r.started_cold !== "yes" && r.started_cold !== "no").length };
+}
