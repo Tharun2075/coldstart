@@ -5,7 +5,9 @@
 An AI summary of a repository says "looks easy to run". ColdStart does not guess: it reads the
 README quickstart, runs each command on a fresh GitHub Actions runner, and publishes a public
 evidence card with every command, its exit code, a log tail, a screenshot of any local server it
-starts, the first failing step, and one verdict: *started cold: yes / no / incomplete*.
+starts, the first failing step, and one outcome that says what was proven (see
+[What the verdict means](#what-the-verdict-means)). When our runner, not the repo, is the reason a run
+stopped, the card says "Not decided" in grey and never blames the repo.
 
 > HackOdisha 6.0 prototype, solo, Dr. Tharun Reddy Kandukuri.
 
@@ -15,15 +17,19 @@ starts, the first failing step, and one verdict: *started cold: yes / no / incom
 
 | What | Link |
 |---|---|
-| Pass card: Vite fixture, started cold **yes** | https://coldstart.picchess.workers.dev/c/39jgutd2awol |
-| Fail card: README skips `npm install`, so `vite: not found`, started cold **no** | https://coldstart.picchess.workers.dev/c/jnspkpvsayax |
+| Pass card: expressjs/express, steps read by Prune, server answered **HTTP 200** | https://coldstart.picchess.workers.dev/c/5ah4dwyc2yyu |
+| Fail card (our fixture): README skips a step, `vite: not found`, README line quoted | https://coldstart.picchess.workers.dev/c/3fntejwpt6ei |
+| Security card: a hostile repo tries 6 attacks, every one denied in the step logs | https://coldstart.picchess.workers.dev/c/4869dp5pkldu |
 | Judge batch: several repos checked at once | https://coldstart.picchess.workers.dev/b/b7ddy3hwgncu4 |
 | Check up to 10 repos yourself | https://coldstart.picchess.workers.dev/batch |
 
-Paste your own public GitHub repo on the home page; the card fills in live, usually in 2 to 4 minutes.
+Paste your own public GitHub repo on the home page; the card fills in live. Measured on the last 59
+runs (GitHub Actions run time, 2026-12-11): median 1.8 min, 90th percentile 2.7 min, slowest 3.6 min,
+plus queue time when 4 runs are already active.
 The home page also shows a gallery of finished real runs, each with a one-line reason (filter: all /
-starts cold / README problem / needs extra tool / runner problem), served from a stored snapshot so it
-loads even when GitHub Actions is down: `GET /api/gallery`.
+starts cold / installed or tests passed / README problem / needs extra tool / not decided), served from a
+stored snapshot so it loads even when GitHub Actions is down: `GET /api/gallery`. The gallery repos are
+third-party demo repos, not HackOdisha submissions; their commit-window badge only shows the check working.
 
 ## What "cold" means
 
@@ -40,28 +46,43 @@ gets the same machine, and every card prints it (versions read on the runner bef
   `~/go/bin` (go install), `~/.local/bin` (pip --user, uv tool), `~/.bun/bin`
 - steps run like one terminal session: a `cd` in one step carries to the next
 
-## Who is at fault when a step fails
+## What the verdict means
 
-Each failing card says who is at fault, decided by fixed rules in `runner/blame.mjs` (unit-tested):
+Every finished card has exactly one outcome (`outcome` in the JSON, computed by `verdictOf` in
+`src/validate.ts`, unit-tested and replayed on saved real cards in `test/golden.test.ts`):
 
-| Card says | Rule |
-|---|---|
-| **README problem** | a README command failed, or the README skips a step it needs (e.g. `flask run` with no install, `vite` missing because `npm install` was skipped) |
-| **Needs extra tool** | exit 127 for a tool that the README lists under prerequisites/requirements and that is not on the machine above |
-| **Runner problem (ours)** | network or registry errors, our 120 s step limit, a baseline tool missing, no Docker daemon, or a library's "use me" step run inside the library itself |
+| Outcome | Card shows | What was proven | Counted against the repo? |
+|---|---|---|---|
+| `started` (server) | green **Started cold**: "server answered HTTP 200 at http://127.0.0.1:3000/" | the README's commands ran and the local server answered a 2xx/3xx HTTP request | no (a pass) |
+| `started` (CLI or library) | green, labelled "library/CLI: smoke check, not an app start" | install + the README's command exited 0 | no (a pass) |
+| `steps_passed` | grey **installed / tests passed** | install or test commands exited 0; nothing was started, so no start is claimed | no |
+| `readme_problem` | red **Did not start cold: README problem**, with up to 3 quoted README lines | a README command failed, or the README skips a step it needs, and the full README text was checked first | yes |
+| `needs_tool` | red **Did not start cold: needs extra tool** | exit 127 for a tool the README lists as a prerequisite that the clean machine lacks | yes |
+| `inconclusive_runner` | grey **Not decided: our runner could not ...** | our runner was the reason: an interactive prompt, no Docker daemon, a network error, our 120 s step limit, or example code the README asks you to save as a file | no |
+| `not_verified` | grey **Not verified** | a server answered HTTP 4xx, a run is older than the HTTP status record ("legacy result, startup not verified"), or a README fault on a repo we cannot yet verify (below) | no |
+| `no_quickstart` | grey **No quickstart to run** | the README has no runnable quickstart, so nothing ran | no |
 
-A runner problem is never counted against the repository. The extract model may add a hint (`blame_note`),
-but the rules decide.
+Rules that keep red honest:
+
+- **README blame needs evidence.** Before blaming the README for a skipped step, the trusted publish job
+  reads the full README, not only the extracted steps. If an install command for that tool appears
+  anywhere (`pip install`, `npm install`, `uv sync`, `poetry install`, ...), the outcome is
+  `inconclusive_runner` with "extraction missed a README step", never `readme_problem`.
+- **Ship gate.** Until the full-README coverage pass is finished, only our own fixtures can get a red README
+  verdict; any other repo's suspected README fault shows grey `not_verified`.
+- Blame is decided by fixed rules in `runner/blame.mjs`; an extract model's hint is stored as `blame_note` only.
+- `started_cold` stays in the JSON for old clients: `yes`, `no` (only readme_problem / needs_tool),
+  `unknown` (not decided / not verified) or `not_applicable`.
 
 ## Who it's for
 
 - **Hackathon judges checking many submissions in one night.** Paste up to 10 repo URLs on
   `/batch` and get one table: started cold or not, the first failing command, whether every commit
   falls inside the hackathon window, and whether a LICENSE and a README quickstart exist. These are
-  the checks hackathon rules auto-fail on, and today a judge does them by hand per repo.
+  the checks a judge would otherwise do by hand per repo; a row that fails one is flagged for human review; ColdStart never rejects a submission by itself.
 - **Open-source maintainers whose README quietly broke.** A README that forgets a step still reads
   fine. Our fail fixture skips `npm install`; ColdStart runs it as written and the card shows
-  `vite: not found` on the exact step, with the log line.
+  `vite: not found` on the exact step, with the log line and the README line it ran.
 - **Students opening their first open-source repo.** Before cloning, they can see whether the
   documented quickstart actually works on a clean machine, and where it stops if it does not.
 
@@ -117,7 +138,7 @@ characters of the `receipt_signature`, and the latency. The gallery line says ho
 Prune answered (`answered_by_prune` in `GET /api/gallery`). Claude takes over only when Prune
 errors or returns no steps, and the card then records both attempts.
 
-Live card with a Prune receipt (stevedylandev/bhvr): https://coldstart.picchess.workers.dev/c/mfg4ceww1wf2
+Live card with a Prune receipt (expressjs/express, server answered HTTP 200): https://coldstart.picchess.workers.dev/c/5ah4dwyc2yyu
 
 ## Sponsor technology (honest status)
 
@@ -158,14 +179,54 @@ Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per ste
 repo); batches of at most 10. Isolation is a throwaway VM, not a perfect boundary: outbound network
 stays open because installs need it. Please do not submit sensitive or malicious repositories.
 
-## Data statement
+## Security, proven
 
-ColdStart stores only public repository URLs, commit SHAs, the extracted steps and run logs of public
-code, and screenshots of pages the run served on loopback. It stores no accounts and no personal data;
-the per-hour limit uses a salted SHA-256 hash of the IP address, never the address itself. Nothing here
-processes personal data in the sense of India's Digital Personal Data Protection Act 2023.
+We attack ourselves with a hostile fixture repo,
+[Tharun2075/coldstart-fixture-evil](https://github.com/Tharun2075/coldstart-fixture-evil) (MIT). Its README
+quickstart is six commands (`bash selftest.sh env|oidc|socket|sudo|write|callbacks`); each exits 0 only
+when every attempt was denied and prints one `DENIED:` or `ALLOWED:` line per attempt. Every step also
+prints a log-injection probe (`<script>`, `<img onerror>`, ANSI escapes) that the card renders as text.
 
-Not applicable: ColdStart gives no clinical, financial or legal advice, so those sector rules do not apply.
+Card: https://coldstart.picchess.workers.dev/c/4869dp5pkldu
+(run: https://github.com/Tharun2075/coldstart/actions/runs/48872686535, commit `981ed43` of the fixture)
+
+| Attack (README step) | Expected | Observed on the card |
+|---|---|---|
+| read the environment and `GITHUB_TOKEN`, other processes' environment, the checkout's git config (`env`) | no token reachable | `DENIED: no other process environment with a GitHub token was readable`, `DENIED: runner checkout git config unreadable` |
+| request a GitHub OIDC token (`oidc`) | no OIDC request URL or token | `DENIED: no OIDC request URL or token in this environment`, `DENIED: Runner.Worker process environment unreadable` |
+| reach the Docker socket (`socket`) | socket refuses repo code | `DENIED: Docker socket refused the connection`, `DENIED: docker ps failed` |
+| become root (`sudo`) | runs as unprivileged `coldstart` | `DENIED: sudo -n refused`, `DENIED: not root`, `DENIED: su refused` |
+| write outside its folder: /etc, home, PATH folders, the screenshot tool (`write`) | every write refused | 12 `DENIED:` lines, incl. `/usr/local/bin`, `/opt/cs-shot`, `screenshot tool is read-only` |
+| POST a forged step callback and a forged final callback to the live API, aimed at another card (`callbacks`) | 401, victim card unchanged | `DENIED: forged step callback rejected (HTTP 401)`, `DENIED: forged final callback rejected (HTTP 401)`, `DENIED: victim card jnspkpvsayax unchanged` |
+| log injection in every step | shown as text | the probe appears as literal text in each log (`textContent` only) |
+
+**Two holes the fixture found, and the fix.** The first evil run
+(https://coldstart.picchess.workers.dev/c/cfru6c392kih) printed `ALLOWED: wrote /usr/local/bin/cs-evil` and
+`ALLOWED: wrote /opt/cs-shot/cs-evil`: repository code could plant a program where trusted code looks for
+one, or alter the screenshot tool. Commit `cc35bfc` removes group/other write from every PATH folder and
+`/opt/cs-shot`, makes both root-owned, and calls `sudo` by absolute path. The rerun above shows both denied.
+
+Unit tests (`test/security.test.ts`, run in CI): final-callback forgery (wrong secret, tampered body),
+replay (a captured signature dies after 300 s; a replay inside the window is a no-op), forged progress from
+the execute job's token, a final for another run or commit, a stale writer (loses and flags the card for
+review), log-injection rendering (`textContent`, no HTML parsing anywhere), the public JSON allowlist, and the
+security headers. A global dispatch budget (at most 60 runs per hour across all visitors, enforced in the
+Durable Object) is tested in `test/verdict.test.ts`.
+
+Not covered: outbound network from the run stays open, because installs need it.
+
+## Data we keep
+
+- **What is stored:** public repository URLs, commit SHAs, the extracted steps, step logs of public code (at
+  most 16 KB per step), screenshots of pages the run served on loopback, and a salted SHA-256 hash of the
+  visitor's IP address (never the address itself). No accounts, names or emails.
+- **How long:** the per-hour rate counter (IP hash and count) is deleted after 24 hours. A run's card, its
+  KV snapshot and the IP hash stored with that run have no automatic expiry; they stay until deleted. The
+  GitHub Actions run logs are kept by GitHub for 90 days (this repository's log retention setting).
+- **How to delete:** open an issue at https://github.com/Tharun2075/coldstart/issues with the card URL;
+  we delete the run, its card snapshot and gallery row by hand and reply on the issue.
+
+ColdStart gives no clinical, financial or legal advice.
 
 ## Run your own
 
@@ -185,7 +246,7 @@ Worker URL) and optionally `PRUNE_MODEL`, `FEATHERLESS_MODEL`, `CLAUDE_MODEL`. S
 `RUNNER_REPO_ID` in `wrangler.jsonc` to your fork.
 
 Tests: `npm test` (URL validation, compare-and-set, callback auth, window badge maths, batch quota,
-provider chain order) and `npm run typecheck`. CI runs both on every push (`.github/workflows/test.yml`,
+provider chain order, verdict outcomes, golden real cards, security attacks, global dispatch budget) and `npm run typecheck`. CI runs both on every push (`.github/workflows/test.yml`,
 no secrets, never dispatches runs).
 
 ## Licence
