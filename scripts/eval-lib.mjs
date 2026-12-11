@@ -8,7 +8,7 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const EVAL = join(ROOT, "eval");
 export const CACHE = join(EVAL, "cache");
 
-export const loadLabels = () => JSON.parse(readFileSync(join(EVAL, "labels.json"), "utf8"));
+export const loadLabels = (file = "labels.json") => JSON.parse(readFileSync(join(EVAL, file), "utf8"));
 export const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 export const norm = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 

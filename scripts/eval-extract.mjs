@@ -62,7 +62,7 @@ function accept(steps, readme) {
 const write = (o) => appendFileSync(OUT, JSON.stringify(o) + "\n");
 
 async function main() {
-  const labels = loadLabels();
+  const labels = loadLabels(arg("--labels", "labels.json"));
   const problems = await checkLabels(labels);
   if (problems.length) { console.error(problems.join("\n")); process.exit(2); }
   if (process.argv.includes("--check")) { console.log(`labels OK: ${labels.cases.length} cases, every span checked`); return; }
