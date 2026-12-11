@@ -64,5 +64,5 @@ Cache hits: one-pass run 1 21/24, run 2 24/24; coverage run 1 1/18, run 2 18/18 
     run 1.
 - **Cost.** All cost figures are what Prune reports in `prune_metadata`. A hit is reported as $0. The
   benchmark asked for no billing step, and no billing was set up.
-- **Receipts.** Every Prune call returned a receipt signature, in `x-prune-receipt-signature` and the
-  metadata. It was recorded as present and was not verified here.
+- **Receipts.** Every Prune call returned a receipt signature (`x-prune-receipt-signature` header or
+  `prune_metadata.receipt_signature`). It was recorded as present and was not verified here.
