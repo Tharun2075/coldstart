@@ -29,6 +29,7 @@ form.addEventListener("submit", async (e) => {
 // Gallery: finished real runs from /api/gallery (KV document, static fallback). Repo strings via textContent only.
 const gList = document.getElementById("g-list");
 const gCount = document.getElementById("g-count");
+const gMachine = document.getElementById("g-machine");
 let gRows = [];
 let gFilter = "all";
 
@@ -39,10 +40,23 @@ function node(tag, cls, text) {
   return n;
 }
 
-function verdictChip(r) {
-  if (r.started_cold === "yes") return node("span", "chip passed", "starts cold");
-  if (r.started_cold === "no") return node("span", "chip failed", "fails cold");
-  return node("span", "chip interrupted", r.status === "no_quickstart" ? "no quickstart" : "incomplete");
+/** One honest category per run: a fault of our runner is never put on the repo. */
+function category(r) {
+  if (r.started_cold === "yes") return "yes";
+  if (r.status === "no_quickstart") return "noqs";
+  if (r.started_cold !== "no") return "runner";
+  const b = r.first_failure && r.first_failure.blame;
+  return b === "prerequisite" ? "tool" : b === "environment" ? "runner" : "readme";
+}
+const CHIP = { yes: ["passed", "starts cold"], readme: ["failed", "README problem"], tool: ["interrupted", "needs extra tool"],
+  runner: ["interrupted", "runner problem"], noqs: ["interrupted", "no quickstart"] };
+function verdictChip(r) { const [cls, t] = CHIP[category(r)]; return node("span", `chip ${cls}`, t); }
+function reasonText(r) {
+  const c = category(r), ff = r.first_failure;
+  if (c === "yes") return `Every README step passed${r.has_screenshot ? " and the app answered" : ""}.`;
+  if (c === "noqs") return "The README has no runnable quickstart, so nothing was run.";
+  if (ff && ff.reason) return ff.reason.replace(/^our runner: /, "Our runner: ").replace(/^./, (x) => x.toUpperCase()) + ".";
+  return c === "runner" ? "Our runner did not finish this run." : "A README step failed.";
 }
 
 function commitsText(c) {
@@ -53,7 +67,7 @@ function commitsText(c) {
 
 function renderGallery() {
   gList.replaceChildren();
-  const rows = gRows.filter((r) => gFilter === "all" || r.started_cold === gFilter);
+  const rows = gRows.filter((r) => gFilter === "all" || category(r) === gFilter);
   if (!rows.length) {
     gList.append(node("p", "empty", gRows.length ? "No runs match this filter." : "No finished runs yet. Run a repo above and it can join the gallery."));
     return;
@@ -63,7 +77,7 @@ function renderGallery() {
     a.href = r.card_url && r.card_url.startsWith(location.origin) ? r.card_url : `/c/${encodeURIComponent(r.job_id)}`;
     const head = node("div", "g-top");
     head.append(node("span", "g-repo", r.repo), verdictChip(r));
-    a.append(head);
+    a.append(head, node("p", "g-reason", reasonText(r)));
     const ff = r.first_failure;
     if (ff) {
       a.append(node("code", "g-cmd", `$ ${ff.command}`));
@@ -91,7 +105,9 @@ document.querySelectorAll(".filter").forEach((b) => b.addEventListener("click", 
     const g = await r.json();
     gRows = Array.isArray(g.rows) ? g.rows : [];
     const c = g.counts || {};
-    gCount.textContent = gRows.length ? `${c.started_cold} of ${c.total} started cold, ${c.failed_cold} failed cold${c.incomplete ? `, ${c.incomplete} incomplete` : ""}.` : "";
+    gCount.textContent = gRows.length ? `${c.started_cold} of ${c.total} started cold · ${c.readme_problem ?? c.failed_cold} README problem · ${c.needs_tool ?? 0} need an extra tool · ${c.runner_problem ?? c.incomplete} runner problem (ours, not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.` : "";
+    const m = gRows.map((r) => r.machine).find(Boolean);
+    if (m) gMachine.textContent = `Machine for every run: ${m}. Nothing project-specific is preinstalled.`;
     renderGallery();
   } catch {
     gList.replaceChildren(node("p", "state-msg error", "Could not load the gallery right now. The sample cards above still work."));

@@ -123,7 +123,7 @@ async function main() {
   const clone = runAs(
     `mkdir -p ${WS} && cd ${WS} && git init -q && git remote add origin https://github.com/${plan.owner}/${plan.name}.git && git -c protocol.file.allow=never fetch -q --depth 1 --no-recurse-submodules origin ${plan.sha} && git checkout -q FETCH_HEAD && git rev-parse HEAD`, HOME, 120000);
   const cr = await clone.done;
-  const head = clone.output().trim().split("\n").pop();
+  const head = stripMark(clone.output()).trim().split("\n").pop();
   if (cr.code !== 0 || head !== plan.sha) {
     result.status = "incomplete";
     result.error = `Clone of ${plan.sha} failed: ${tail(clone.output(), 2000)}`;

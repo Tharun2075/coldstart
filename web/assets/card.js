@@ -45,11 +45,13 @@ function verdict(p) {
   if (repo.sha) add("Commit", el("a", { href: `${repo.url}/tree/${repo.sha}`, rel: "noopener", text: repo.sha }));
   const ex = p.extraction;
   if (ex && ex.provider) add("Steps extracted by", providerLine(ex));
+  if (p.machine) add("Machine", p.machine);
   if (p.run_url) add("Runner log", el("a", { href: p.run_url, rel: "noopener", text: "GitHub Actions run" }));
   sec.append(dl);
   return sec;
 }
 
+const BLAME_LABEL = { readme: "README problem", prerequisite: "Needs an extra tool", environment: "Runner problem (ours)" };
 const PROVIDER_NAME = { prune: "Prune", featherless: "Featherless AI", claude: "Claude" };
 /** "Steps extracted by <provider> (<model>)"; Prune adds its routed model and receipt. */
 function providerLine(ex) {
@@ -147,7 +149,10 @@ function render(p) {
       el("h2", { text: `First failure: step ${f.index + 1}` }),
       el("div", { class: "cmd", text: f.command || "" }),
       f.log ? el("pre", { class: "log", text: clean(f.log).split("\n").slice(-12).join("\n") }) : null,
-      f.suggestion ? el("p", { class: "suggest" }, el("strong", { text: "Suggestion: " }), f.suggestion) : null)));
+      f.blame ? el("p", { class: `blame ${BLAME_LABEL[f.blame] ? f.blame : ""}` }, el("strong", { text: `${BLAME_LABEL[f.blame] || "Fault"}: ` }), f.reason || "") : null,
+      f.blame === "environment" ? el("p", { class: "blame-sub", text: "This is ColdStart's fault, not the repository's; it is not counted against the README." }) : null,
+      f.suggestion && f.blame === "readme" ? el("p", { class: "suggest" }, el("strong", { text: "Suggestion: " }), f.suggestion) : null,
+      f.blame_note ? el("p", { class: "blame-sub", text: `${f.blame_note} (a hint only; the fault above comes from fixed rules).` }) : null)));
   }
   const steps = p.steps || [];
   const sec = el("section", {}, el("h2", { style: "font-size:18px;margin-bottom:8px", text: "Steps from the README" }));
