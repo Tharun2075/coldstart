@@ -53,11 +53,12 @@ Every finished card has exactly one outcome (`outcome` in the JSON, computed by 
 
 | Outcome | Card shows | What was proven | Counted against the repo? |
 |---|---|---|---|
-| `started` (server) | green **Started cold**: "server answered HTTP 200 at http://127.0.0.1:3000/" | the README's commands ran and the local server answered a 2xx/3xx HTTP request | no (a pass) |
-| `started` (CLI or library) | green, labelled "library/CLI: smoke check, not an app start" | install + the README's command exited 0 | no (a pass) |
+| `started` | green **Started cold**: "server answered HTTP 200 at http://127.0.0.1:3000/" | the README's commands ran and the local server answered a 2xx/3xx HTTP request | no (a pass) |
+| `smoke_passed` | grey **CLI smoke check passed**, labelled "CLI/library smoke check passed, not an app start" | install + the README's command exited 0, with no server to probe; counted on its own, never inside "N started cold" | no |
+| `security_selftest` | grey **Security self-test passed**: "security self-test: N attempts denied" | only our attack fixture `coldstart-fixture-evil`: every attack step exited 0 because it was denied | no |
 | `steps_passed` | grey **installed / tests passed** | install or test commands exited 0; nothing was started, so no start is claimed | no |
 | `readme_problem` | red **Did not start cold: README problem**, with up to 3 quoted README lines | a README command failed, or the README skips a step it needs, and the full README text was checked first | yes |
-| `needs_tool` | red **Did not start cold: needs extra tool** | exit 127 for a tool the README lists as a prerequisite that the clean machine lacks | yes |
+| `needs_tool` | red **Did not start cold: needs extra tool** | exit 127 for a tool the README lists as a prerequisite that the clean machine lacks; on a third-party repo only with the README prerequisite line quoted | yes |
 | `inconclusive_runner` | grey **Not decided: our runner could not ...** | our runner was the reason: an interactive prompt, no Docker daemon, a network error, our 120 s step limit, or example code the README asks you to save as a file | no |
 | `not_verified` | grey **Not verified** | a server answered HTTP 4xx, a run is older than the HTTP status record ("legacy result, startup not verified"), or a README fault on a repo we cannot yet verify (below) | no |
 | `no_quickstart` | grey **No quickstart to run** | the README has no runnable quickstart, so nothing ran | no |
@@ -69,7 +70,11 @@ Rules that keep red honest:
   anywhere (`pip install`, `npm install`, `uv sync`, `poetry install`, ...), the outcome is
   `inconclusive_runner` with "extraction missed a README step", never `readme_problem`.
 - **Ship gate.** Until the full-README coverage pass is finished, only our own fixtures can get a red README
-  verdict; any other repo's suspected README fault shows grey `not_verified`.
+  verdict; any other repo's suspected README fault shows grey `not_verified`, with no red box, no "README problem"
+  label and no fix suggestion on the card. A suspected missing tool gets the same gate unless the README
+  prerequisite line is quoted. Stored gallery rows are re-gated on read, so an old snapshot cannot show red.
+- **Started means an HTTP probe.** Green "started cold: yes" needs the local server to answer the probe;
+  a command that only exited 0 is a smoke check, shown and counted apart.
 - Blame is decided by fixed rules in `runner/blame.mjs`; an extract model's hint is stored as `blame_note` only.
 - `started_cold` stays in the JSON for old clients: `yes`, `no` (only readme_problem / needs_tool),
   `unknown` (not decided / not verified) or `not_applicable`.
