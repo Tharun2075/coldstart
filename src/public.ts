@@ -3,12 +3,16 @@
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
 import { blameOf, galleryCounts, readmeVerdictAllowed, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
+import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
 export function scrubPaths(s: unknown): string {
   return String(s ?? "").replace(/\/home\/(?:runner|coldstart)(?=\/|\b)/g, "~").replace(/\/Users\/[\w.-]+(?=\/)/g, "~");
 }
 const scrubbed = (v: unknown, n: number) => (typeof v === "string" ? scrubPaths(v).slice(0, n) : null);
+/** Runner output (logs, errors, reasons, probe lines) also loses runner-internal addresses; README commands keep theirs. */
+const runnerText = (v: unknown, n = 1_000_000) => (typeof v === "string" ? scrubRunner(scrubPaths(v)).slice(0, n) : null);
+const publicProof = (pr: any) => (pr ? { ...pr, text: runnerText(pr.text, 300) } : null);
 const evidenceLines = (v: unknown) => (Array.isArray(v) ? v.slice(0, 3)
   .filter((l) => Number.isInteger(l?.n) && typeof l?.text === "string")
   .map((l) => ({ n: l.n as number, text: scrubPaths(l.text).slice(0, 200) })) : []);
@@ -16,11 +20,11 @@ const evidenceLines = (v: unknown) => (Array.isArray(v) ? v.slice(0, 3)
 function publicStep(s: any) {
   return {
     index: s?.index, title: str(s?.title, 200), command: scrubbed(s?.command, 1000), cwd: str(s?.cwd, 200), kind: s?.kind,
-    ready_url: str(s?.ready_url, 200), ready_url_hit: str(s?.ready_url_hit, 200),
+    ready_url: str(s?.ready_url, 200), ready_url_hit: runnerText(s?.ready_url_hit, 200),
     http_status: Number.isInteger(s?.http_status) ? s.http_status : null,
     status: s?.status ?? "pending", exit_code: Number.isInteger(s?.exit_code) ? s.exit_code : null,
     duration_ms: Number.isInteger(s?.duration_ms) ? s.duration_ms : null,
-    log_tail: scrubPaths(s?.log_tail ?? ""), screenshot: typeof s?.screenshot === "string" ? s.screenshot : null,
+    log_tail: runnerText(s?.log_tail ?? "") ?? "", screenshot: typeof s?.screenshot === "string" ? s.screenshot : null,
   };
 }
 
@@ -38,8 +42,8 @@ function publicFailure(f: any, outcome: string | null) {
   return {
     index: Number.isInteger(f.index) ? f.index : 0, title: str(f.title, 200), command: scrubbed(f.command, 1000),
     exit_code: Number.isInteger(f.exit_code) ? f.exit_code : null, status: str(f.status, 20),
-    log: scrubbed(f.log, 4000), suggestion: outcome === "readme_problem" ? scrubbed(f.suggestion, 300) : null,
-    blame: shownBlame(f, outcome), tone: RED.includes(outcome ?? "") ? "fault" : "undecided", reason: scrubbed(f.reason, 300), blame_note: scrubbed(f.blame_note, 300),
+    log: runnerText(f.log, 4000), suggestion: outcome === "readme_problem" ? scrubbed(f.suggestion, 300) : null,
+    blame: shownBlame(f, outcome), tone: RED.includes(outcome ?? "") ? "fault" : "undecided", reason: runnerText(f.reason, 300), blame_note: scrubbed(f.blame_note, 300),
     evidence: evidenceLines(f.evidence), evidence_note: scrubbed(f.evidence_note, 300),
   };
 }
@@ -50,7 +54,7 @@ export function publicCard(p: any, ahead?: number) {
   const ex = p?.extraction ?? null;
   return {
     job_id: p.job_id, status: p.status, state_version: p.state_version,
-    outcome: v.outcome, started_cold: v.started_cold, proof: v.proof, verdict_reason: v.reason ? scrubPaths(v.reason) : null,
+    outcome: v.outcome, started_cold: v.started_cold, proof: publicProof(v.proof), verdict_reason: runnerText(v.reason),
     ...(ahead !== undefined ? { ahead } : {}),
     repo: { url: p.repo?.url, owner: p.repo?.owner, name: p.repo?.name, sha: p.repo?.sha ?? null },
     window: p.window ?? null, checks: p.checks ?? null,
@@ -64,7 +68,7 @@ export function publicCard(p: any, ahead?: number) {
     final_screenshot: typeof p.final_screenshot === "string" ? p.final_screenshot : null,
     // Evidence: the public GitHub Actions log anyone can open to check this card.
     run_url: typeof p.run_url === "string" && p.run_url.startsWith("https://github.com/") ? p.run_url : null,
-    machine: str(p.machine, 300), error: scrubbed(p.error, 2000), needs_review: !!p.needs_review, updated_at: p.updated_at,
+    machine: str(p.machine, 300), error: runnerText(p.error, 2000), needs_review: !!p.needs_review, updated_at: p.updated_at,
   };
 }
 
@@ -74,11 +78,11 @@ export function publicRow(p: any, ahead = 0) {
   const ff = p.first_failure;
   return {
     job_id: p.job_id, repo: `${p.repo.owner}/${p.repo.name}`, repo_url: p.repo.url, sha: p.repo.sha,
-    status: p.status, outcome: v.outcome, started_cold: v.started_cold, proof: v.proof,
-    verdict_reason: v.reason ? scrubPaths(v.reason).slice(0, 200) : null, ahead,
+    status: p.status, outcome: v.outcome, started_cold: v.started_cold, proof: publicProof(v.proof),
+    verdict_reason: runnerText(v.reason, 200), ahead,
     first_failure: ff ? { index: ff.index, command: scrubbed(ff.command, 300), exit_code: ff.exit_code ?? null, status: str(ff.status, 20),
-      line: scrubPaths(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")).trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
-      blame: shownBlame(ff, v.outcome), reason: scrubbed(ff.reason, 200),
+      line: runnerText(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""))!.trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
+      blame: shownBlame(ff, v.outcome), reason: runnerText(ff.reason, 200),
       evidence_quoted: Array.isArray(ff.evidence) && ff.evidence.length > 0 } : null,
     steps: (p.steps ?? []).map((s: any) => ({ command: scrubbed(s.command, 300), status: s.status ?? "pending" })),
     commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
@@ -86,15 +90,21 @@ export function publicRow(p: any, ahead = 0) {
   };
 }
 
-/** Keys a gallery row may carry; a stored KV document written before the allowlist is cut down to these on read. */
-export const PUBLIC_ROW_KEYS = ["job_id", "repo", "repo_url", "sha", "status", "outcome", "started_cold", "proof", "verdict_reason", "ahead",
+/** Keys a gallery row may carry; a stored KV document written before the allowlist is cut down to these on read.
+ *  started_cold is left out: the gallery shows the outcome chip, and started_cold only restates it (ArgosX low). */
+export const PUBLIC_ROW_KEYS = ["job_id", "repo", "repo_url", "sha", "status", "outcome", "proof", "verdict_reason", "ahead",
   "first_failure", "steps", "commits", "license", "quickstart", "provider", "has_screenshot", "updated_at"] as const;
 export function publicGalleryDoc(doc: any) {
   const rows = (Array.isArray(doc?.rows) ? doc.rows : []).map((r: any) => {
     const o: Record<string, unknown> = {};
     for (const k of PUBLIC_ROW_KEYS) if (r?.[k] !== undefined) o[k] = r[k];
-    if (!o.outcome) Object.assign(o, { outcome: "not_verified", started_cold: "unknown", proof: null,
+    if (!o.outcome) Object.assign(o, { outcome: "not_verified", proof: null,
       verdict_reason: "legacy result, startup not verified" }); // snapshot written before the outcome model
+    // Rows frozen before the runner-value scrub: clean their runner output on read.
+    if (o.proof) o.proof = publicProof(o.proof);
+    if (typeof o.verdict_reason === "string") o.verdict_reason = runnerText(o.verdict_reason, 200);
+    const ff = o.first_failure as any;
+    if (ff && typeof ff === "object") o.first_failure = { ...ff, line: runnerText(ff.line, 200), reason: runnerText(ff.reason, 200) };
     return gateStoredRow(o);
   });
   return { generated_at: doc?.generated_at ?? null, counts: galleryCounts(rows as any), rows };

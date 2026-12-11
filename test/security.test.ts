@@ -184,7 +184,7 @@ test("every response gets the security headers: strict CSP without unsafe-inline
 test("a gallery document stored before the allowlist is cut to the public row keys on read", async () => {
   const { publicGalleryDoc } = await import("../src/public.ts");
   const doc = publicGalleryDoc({ generated_at: "x", counts: { total: 1 }, rows: [{ job_id: "abcd", repo: "a/b", card_url: "https://x/c/abcd", machine: "m", run_url: "u", model: "q", ip_hash: "h" }] });
-  assert.deepEqual(Object.keys(doc.rows[0]).sort(), ["job_id", "outcome", "proof", "repo", "started_cold", "verdict_reason"]);
+  assert.deepEqual(Object.keys(doc.rows[0]).sort(), ["job_id", "outcome", "proof", "repo", "verdict_reason"]);
   assert.equal(doc.rows[0].outcome, "not_verified"); // legacy snapshot row: relabelled, never a verdict
   assert.equal(doc.counts.not_verified, 1);
 });
@@ -193,4 +193,27 @@ test("every response goes through the Worker (static pages too), so the header w
   const { readFileSync } = await import("node:fs");
   const w = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
   assert.match(w, /"run_worker_first":\s*true/, "static assets must not bypass withSecurityHeaders");
+});
+
+test("runner-internal values (Docker socket, loopback URLs) are scrubbed from public output; the probe line keeps its evidence", async () => {
+  const { publicGalleryDoc } = await import("../src/public.ts");
+  const p: any = { job_id: "abcd", status: "passed", state_version: 3, repo: { owner: "o", name: "r", url: "https://github.com/o/r", sha: "a".repeat(40) },
+    steps: [{ index: 0, kind: "server", status: "passed", command: "curl http://localhost:3000/health", ready_url: "http://localhost:3000/",
+      ready_url_hit: "http://127.0.0.1:3000/", http_status: 200, log_tail: "Listening on http://0.0.0.0:3000\nGET http://[::1]:3000/ 200" }],
+    error: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", updated_at: "t" };
+  const out = JSON.stringify(publicCard(p));
+  assert.doesNotMatch(out, /docker\.sock|unix:\/\/|127\.0\.0\.1|\[::1\]|0\.0\.0\.0/);
+  const c = publicCard(p);
+  assert.equal(c.proof?.text, "server answered HTTP 200 on the runner's loopback (port 3000)");
+  assert.match(String(c.error), /the runner's Docker socket/);
+  assert.equal(c.steps[0].command, "curl http://localhost:3000/health", "README commands are shown as written");
+  assert.equal(c.steps[0].ready_url, "http://localhost:3000/", "the README's own URL is shown as written");
+  // A gallery document frozen before the scrub is cleaned on read.
+  const g = publicGalleryDoc({ rows: [{ job_id: "x", repo: "o/r", outcome: "inconclusive_runner", verdict_reason: "x",
+    proof: { kind: "server", text: "server answered HTTP 200 at http://127.0.0.1:8080/" },
+    first_failure: { command: "docker compose up", line: "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock", reason: "r" } }] });
+  assert.doesNotMatch(JSON.stringify(g), /docker\.sock|127\.0\.0\.1/);
+  assert.equal(g.rows[0].proof.text, "server answered HTTP 200 on the runner's loopback (port 8080)");
+  const row = publicRow(p);
+  assert.doesNotMatch(JSON.stringify(row), /127\.0\.0\.1|docker\.sock/);
 });
