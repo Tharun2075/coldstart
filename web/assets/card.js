@@ -114,7 +114,12 @@ function prunePanel(p) {
     add("Receipt", ex.receipt_signature ? "receipt header present (not verified by ColdStart)" : "no receipt header returned");
   } else add("Draft", `${PROVIDER_NAME[ex.provider] || ex.provider || "no provider"}: Prune did not answer`);
   if (cov) {
-    const word = el("span", { class: `cov ${cov.verdict}`, text: COVERAGE_WORD[cov.verdict] || cov.verdict });
+    // The incomplete label must match the verdict: a passing run keeps its evidence; our known-fault fixtures keep their README verdict.
+    const pass = ["started", "smoke_passed", "steps_passed", "security_selftest"].includes(p.outcome);
+    const text = cov.verdict === "incomplete" && pass ? "incomplete: noted only, the run passed on its own evidence"
+      : cov.verdict === "incomplete" && (p.outcome === "readme_problem" || p.outcome === "needs_tool") ? "incomplete: noted only, this is our own known-fault fixture"
+      : COVERAGE_WORD[cov.verdict] || cov.verdict;
+    const word = el("span", { class: `cov ${cov.verdict}`, text });
     add("Coverage", word);
     if (cov.verdict !== "skipped") {
       add("Coverage call", [cov.prompt_version ? `prompt ${cov.prompt_version}` : null, Number.isFinite(cov.latency_ms) ? secs(cov.latency_ms) : null,
