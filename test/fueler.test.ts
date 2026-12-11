@@ -5,7 +5,7 @@ import { fuelerExport } from "../src/validate.ts";
 
 const base = { job_id: "jnspkpvsayax", status: "failed", started_cold: "no", updated_at: "2026-12-11T19:00:00Z",
   repo: { owner: "Tharun2075", name: "coldstart-fixture-broken", sha: "aefcfe3" + "0".repeat(33) },
-  steps: [{ command: "npm run dev" }], first_failure: { index: 0, command: "npm run dev", exit_code: 127 } };
+  steps: [{ command: "npm run dev" }], first_failure: { index: 0, command: "npm run dev", exit_code: 127, blame: "readme" } };
 
 test("fueler export: fields, first failure and honest wording", () => {
   const f = fuelerExport(base, "https://coldstart.picchess.workers.dev");
@@ -16,6 +16,7 @@ test("fueler export: fields, first failure and honest wording", () => {
   assert.match(f.markdown, /`npm run dev` exited 127/);
   assert.equal(f.add_to_fueler, "https://fueler.io");
   assert.match(f.note, /does not post to Fueler/);
-  const ok = fuelerExport({ ...base, started_cold: "yes", status: "passed", first_failure: null }, "https://x");
+  const ok = fuelerExport({ ...base, started_cold: "yes", status: "passed", first_failure: null, steps: [{ command: "npm run dev", kind: "server", status: "passed", http_status: 200, ready_url: "http://127.0.0.1:5173/" }] }, "https://x");
+  assert.match(ok.markdown, /server answered HTTP 200/);
   assert.equal(ok.first_failure, null); assert.match(ok.markdown, /First failure: none/);
 });

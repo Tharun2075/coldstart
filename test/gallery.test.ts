@@ -1,19 +1,21 @@
 // Gallery counts shown on the landing page. Run: node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { galleryCounts } from "../src/validate.ts";
+import { galleryCounts, verdictOf } from "../src/validate.ts";
 
-test("gallery counts: an environment fault is never counted against the repo", () => {
-  const c = galleryCounts([
-    { status: "passed", started_cold: "yes", provider: "prune" },
-    { status: "failed", started_cold: "no", first_failure: { blame: "readme" }, provider: "claude" },
-    { status: "failed", started_cold: "no", first_failure: { blame: "prerequisite" } },
-    { status: "failed", started_cold: "no", first_failure: { blame: "environment" } },
-    { status: "incomplete", started_cold: "incomplete" },
-    { status: "no_quickstart", started_cold: null },
-  ]);
-  assert.deepEqual(c, { total: 6, started_cold: 1, readme_problem: 1, needs_tool: 1, runner_problem: 2, no_quickstart: 1,
-    failed_cold: 3, incomplete: 2, answered_by_prune: 1 });
-  assert.equal(c.started_cold + c.readme_problem + c.needs_tool + c.runner_problem + c.no_quickstart, c.total);
+test("gallery counts: by outcome; a runner fault or unfinished run is never counted against the repo", () => {
+  const rows = [
+    { status: "passed", steps: [{ status: "passed", kind: "server", command: "npm run dev", http_status: 200, ready_url: "http://127.0.0.1:5173/" }] },
+    { status: "passed", steps: [{ status: "passed", kind: "command", command: "npm install" }, { status: "passed", kind: "command", command: "npm test" }] },
+    { status: "failed", first_failure: { blame: "readme" } },
+    { status: "failed", first_failure: { blame: "prerequisite" } },
+    { status: "failed", first_failure: { blame: "environment" } },
+    { status: "incomplete", error: "Execute job produced no result" },
+    { status: "no_quickstart" },
+  ].map((p: any) => ({ ...verdictOf(p), provider: p.status === "passed" ? "prune" : null }));
+  const c = galleryCounts(rows);
+  assert.deepEqual(c, { total: 7, started: 1, steps_passed: 1, readme_problem: 1, needs_tool: 1, inconclusive_runner: 2, no_quickstart: 1,
+    answered_by_prune: 2, started_cold: 1, failed_cold: 2, runner_problem: 2, incomplete: 2 });
+  assert.equal(c.started + c.steps_passed + c.readme_problem + c.needs_tool + c.inconclusive_runner + c.no_quickstart, c.total);
   assert.equal(galleryCounts([]).total, 0);
 });

@@ -1,0 +1,116 @@
+// P4 verdict model: real gallery cases run through the publish-side blame rules and the Worker's verdictOf.
+// Only readme_problem and needs_tool are "did not start cold"; a runner fault is "Not decided".
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { createHints, decideBlame, readmeEvidence } from "../runner/blame.mjs";
+import { commandKind, verdictOf } from "../src/validate.ts";
+import { dispatchLeft, takeDispatch } from "../src/db.ts";
+
+const failedCard = (step: any, ctx: any = {}) => {
+  const first_failure = { ...step, ...decideBlame(step, ctx) };
+  return { first_failure, ...verdictOf({ status: "failed", first_failure }) };
+};
+
+test("mfg4ceww1wf2 / bhvr: an interactive scaffold prompt is Not decided (unknown), never red", () => {
+  const c = failedCard({ index: 0, command: "bun create bhvr@latest my-app", status: "failed", exit_code: 1, log_tail: " ERROR  Project creation cancelled." });
+  assert.equal(c.outcome, "inconclusive_runner");
+  assert.equal(c.started_cold, "unknown");
+  assert.match(String(c.reason), /^our runner could not answer the command's interactive prompts/);
+});
+
+test("docker-flask: no Docker daemon for repository code is Not decided", () => {
+  const c = failedCard({ index: 0, command: "docker compose up --build", status: "failed", exit_code: 1,
+    log_tail: "unable to get image 'helloflask-worker': permission denied while trying to connect to the docker API at unix:///var/run/docker.sock" });
+  assert.equal(c.outcome, "inconclusive_runner");
+  assert.equal(c.started_cold, "unknown");
+  assert.match(String(c.reason), /could not give the step a Docker daemon/);
+});
+
+test("gin: running example code the README says to save first is Not decided, quoting the README lines", () => {
+  const md = "## Quick start\n1. Save the code above as `main.go`\n2. Run the application:\n   go run main.go";
+  const ev = readmeEvidence(md, ["go run main.go"]);
+  const c = failedCard({ index: 0, command: "go run main.go", status: "failed", exit_code: 1, log_tail: "stat main.go: no such file or directory" },
+    { createHints: createHints(md, ["go run main.go"]), evidence: ev, ran: ["go run main.go"] });
+  assert.equal(c.outcome, "inconclusive_runner");
+  assert.ok(c.first_failure.evidence.some((l: any) => l.n === 4 && l.text === "go run main.go"));
+});
+
+// pallets/flask README at 49943b5a (card 6pqspvx4k8qi): line 23 "# save this as app.py", line 34 "$ flask run", no install line.
+const FLASK_MD = Array.from({ length: 40 }, (_, i) => (i === 22 ? "# save this as app.py" : i === 33 ? "$ flask run" : i === 35 ? " * Running on http://127.0.0.1:5000/" : "text"))
+  .join("\n");
+test("flask 6pqspvx4k8qi: re-checked on the full README -> Not decided (save app.py first), with lines 23 and 34 quoted", () => {
+  const ev = readmeEvidence(FLASK_MD, ["flask run"]);
+  assert.equal(ev.installs.length, 0);
+  const c = failedCard({ index: 0, command: "flask run", status: "failed", exit_code: 127, log_tail: "/bin/bash: line 1: flask: command not found" },
+    { evidence: ev, ran: ["flask run"] });
+  assert.equal(c.outcome, "inconclusive_runner");
+  assert.deepEqual(c.first_failure.evidence.map((l: any) => l.n), [23, 34]);
+  assert.match(c.first_failure.evidence_note, /no line in the full README installs flask/);
+});
+
+test("README blame needs evidence: an install line anywhere in the README makes it 'extraction missed a README step'", () => {
+  const md = "# app\n\nSetup:\n\n    pip install -r requirements.txt\n\n## Run\n```\nflask run\n```";
+  const c = failedCard({ index: 0, command: "flask run", status: "failed", exit_code: 127, log_tail: "flask: command not found" },
+    { evidence: readmeEvidence(md, ["flask run"]), ran: ["flask run"] });
+  assert.equal(c.outcome, "inconclusive_runner");
+  assert.equal(c.first_failure.evidence_note, "extraction missed a README step");
+  assert.deepEqual(c.first_failure.evidence.map((l: any) => l.n), [5]);
+  // ...but a README with no install anywhere keeps the red README verdict, with the failing line quoted.
+  const md2 = "# fixture\n## Quickstart\n```bash\nnpm run dev\n```";
+  const r = failedCard({ index: 0, command: "npm run dev", status: "failed", exit_code: 127, log_tail: "sh: 1: vite: not found" },
+    { evidence: readmeEvidence(md2, ["npm run dev"]), ran: ["npm run dev"] });
+  assert.equal(r.outcome, "readme_problem");
+  assert.equal(r.started_cold, "no");
+  assert.deepEqual(r.first_failure.evidence, [{ n: 4, text: "npm run dev" }]);
+});
+
+test("a tool named in the README prerequisites is needs_tool (red, did not start cold)", () => {
+  const c = failedCard({ index: 0, command: "just dev", status: "failed", exit_code: 127, log_tail: "/bin/bash: line 1: just: command not found" },
+    { prereqs: "Requirements: Go 1.22 and just" });
+  assert.equal(c.first_failure.blame, "prerequisite");
+  assert.equal(c.outcome, "needs_tool");
+  assert.equal(c.started_cold, "no");
+});
+
+test("what 'started' means: server = HTTP code from the probe; CLI = smoke check; install/tests only never 'started'", () => {
+  const srv = verdictOf({ status: "passed", steps: [{ status: "passed", command: "npm i" }, { status: "passed", kind: "server", command: "npm run dev",
+    ready_url: "http://127.0.0.1:5173/", ready_url_hit: "http://localhost:5173/", http_status: 200 }] });
+  assert.equal(srv.outcome, "started");
+  assert.equal(srv.proof?.text, "server answered HTTP 200 at http://localhost:5173/");
+  const cli = verdictOf({ status: "passed", steps: [{ status: "passed", command: "pip install httpie" }, { status: "passed", command: "http --version" }] });
+  assert.equal(cli.outcome, "started");
+  assert.equal(cli.proof?.text, "install + http --version exited 0");
+  assert.equal(cli.proof?.label, "library/CLI: smoke check, not an app start");
+  const inst = verdictOf({ status: "passed", steps: [{ status: "passed", command: "go install github.com/mfridman/tparse@latest" }] });
+  assert.equal(inst.outcome, "steps_passed");
+  assert.equal(inst.started_cold, "not_applicable");
+  const tests = verdictOf({ status: "passed", steps: [{ status: "passed", command: "make install-dev-dependencies" }, { status: "passed", command: "make test" }] });
+  assert.equal(tests.outcome, "steps_passed");
+  assert.match(String(tests.proof?.text), /^installed \/ tests passed/);
+  assert.equal(commandKind("npm install --global serve"), "install");
+  assert.equal(commandKind("cd app && npm ci"), "install");
+  assert.equal(commandKind("npx serve"), "run");
+  assert.equal(verdictOf({ status: "incomplete", error: "Execute job produced no result" }).started_cold, "unknown");
+  assert.equal(verdictOf({ status: "no_quickstart" }).outcome, "no_quickstart");
+  assert.equal(verdictOf({ status: "running" }).outcome, null);
+});
+
+test("global dispatch budget: at most N dispatches per clock hour across all callers; next hour resets", () => {
+  const d = new DatabaseSync(":memory:");
+  d.exec(`CREATE TABLE dispatch(hour INTEGER PRIMARY KEY, n INTEGER NOT NULL)`);
+  const sql = { exec(q: string, ...a: any[]) {
+    const st = d.prepare(q);
+    if (/^\s*SELECT/i.test(q)) { const rows = st.all(...a); return { toArray: () => rows, rowsWritten: 0 }; }
+    const r = st.run(...a); return { toArray: () => [], rowsWritten: Number(r.changes) };
+  } };
+  const H = 495_000;
+  assert.equal(dispatchLeft(sql, H, 60), 60);
+  takeDispatch(sql, H, 4); takeDispatch(sql, H, 56);
+  assert.equal(dispatchLeft(sql, H, 60), 0);
+  takeDispatch(sql, H, 0);
+  assert.equal(dispatchLeft(sql, H, 60), 0);
+  assert.equal(dispatchLeft(sql, H + 1, 60), 60);
+  takeDispatch(sql, H + 30, 1); // old hours are pruned
+  assert.equal((d.prepare(`SELECT COUNT(*) AS c FROM dispatch WHERE hour=?`).get(H) as any).c, 0);
+});
