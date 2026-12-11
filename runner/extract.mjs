@@ -57,6 +57,17 @@ export function truncateReadme(md) {
   return text.slice(0, 24000);
 }
 
+/** Reply text from an OpenAI-style body, or from a Gemini-native body (Prune passes Gemini
+ *  models through as {candidates:[{content:{parts:[{text}]}}]} even on /chat/completions). */
+export function replyText(b) {
+  const c = b?.choices?.[0]?.message?.content;
+  if (typeof c === "string" && c) return c;
+  if (Array.isArray(c)) return c.map((x) => (typeof x === "string" ? x : x?.text ?? "")).join("");
+  const parts = b?.candidates?.[0]?.content?.parts;
+  if (Array.isArray(parts)) return parts.filter((x) => !x?.thought).map((x) => x?.text ?? "").join("");
+  return "";
+}
+
 // Provider calls take an injectable fetch so the chain order is unit-tested without network.
 // No retries: a 429/5xx or timeout falls through to the next provider at once.
 async function openAiCompat(f, name, base, key, model, context, ms) {
@@ -69,9 +80,9 @@ async function openAiCompat(f, name, base, key, model, context, ms) {
   });
   if (!r.ok) throw new Error(`${name} HTTP ${r.status}`);
   const b = await r.json();
-  const text = b.choices?.[0]?.message?.content ?? "";
+  const text = replyText(b);
   const meta = b.prune_metadata ?? {};
-  return { json: firstJsonObject(text), model: b.model || model,
+  return { json: firstJsonObject(text), model: b.model || b.modelVersion || meta.receipt_model || model,
            receipt_signature: meta.receipt_signature ?? null, routed_model: meta.routed_model ?? meta.provider ?? null };
 }
 

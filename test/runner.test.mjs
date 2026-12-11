@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_WINDOW, parseWindow, windowBadge } from "../runner/lib.mjs";
-import { buildChain, runChain } from "../runner/extract.mjs";
+import { buildChain, replyText, runChain } from "../runner/extract.mjs";
 
 const W = DEFAULT_WINDOW;
 test("window badge: all inside / before / after / none", () => {
@@ -47,4 +47,15 @@ test("provider chain: Prune 429 falls straight through to Claude (one try, no re
 test("provider chain: no keys -> empty chain (rule-based fallback, no provider claimed)", async () => {
   const r = await runChain(buildChain({}, "ctx", async () => { throw new Error("must not call"); }));
   assert.equal(r.name, null);
+});
+
+test("provider chain: Prune's Gemini-native reply (candidates/parts) is read, thoughts skipped", async () => {
+  const body = { modelVersion: "gemini-3.5-flash-lite", candidates: [{ content: { parts: [
+    { text: "thinking...", thought: true }, { text: STEPS, thoughtSignature: "x" }] } }],
+    prune_metadata: { receipt_signature: "pzRVl4qb820Dzz", routed_model: null, receipt_model: "gemini-3.5-flash-lite" } };
+  assert.equal(replyText(body), STEPS);
+  const r = await runChain(buildChain({ PRUNE_API_KEY: "k", PRUNE_MODEL: "gemini-3.5-flash-lite" }, "ctx", async () => ok(body)));
+  assert.equal(r.name, "prune"); assert.equal(r.r.model, "gemini-3.5-flash-lite");
+  assert.equal(r.r.receipt_signature, "pzRVl4qb820Dzz"); assert.equal(r.r.json.steps.length, 1);
+  assert.equal(replyText({}), "");
 });
