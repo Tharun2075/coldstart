@@ -102,5 +102,6 @@ const cell = (x) => (x ? `${x.verdict}${x.exact ? " ✓" : " ✗"}${x.recall ? `
 for (const r of results.per_case)
   md += `| ${r.id} | ${r.repo} | ${r.category} | ${r.expected} | ${cell(r.rules)} | ${cell(r.prune_one_pass)} | ${cell(r.prune_coverage)} | ${String(r.prune_coverage?.reasons?.[0] ?? "").replace(/\|/g, "/").slice(0, 110)} |\n`;
 md += `\n✓ = exact (plan cases: required commands in order, optional steps allowed; abstain cases: no plan). Raw calls: eval/runs.jsonl. Scores: eval/results.json.\n`;
+if (existsSync(join(EVAL, "NOTES.md"))) md += "\n" + readFileSync(join(EVAL, "NOTES.md"), "utf8");
 writeFileSync(join(EVAL, "RESULTS.md"), md);
 console.log(md.split("\n## Per case")[0]);
