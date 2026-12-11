@@ -1,1 +1,46 @@
-<!doctype html><meta charset="utf-8"><title>ColdStart</title><p>ColdStart: UI coming in this build.</p>
+<!doctype html>
+<html lang="en">
+<head>
+<title>ColdStart: does the README actually start?</title>
+<meta name="description" content="Paste a public GitHub repo. ColdStart runs its README quickstart on a clean runner and shows the evidence.">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@600;700&display=swap">
+<link rel="stylesheet" href="/assets/style.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/"><img src="/assets/logo-mark.svg" alt="" width="28" height="28">ColdStart</a>
+    <nav><a href="https://github.com/Tharun2075/coldstart">Source</a></nav>
+  </header>
+  <main>
+    <section class="hero">
+      <h1>A summary says it works. <em>ColdStart shows it running.</em></h1>
+      <p class="lede">Paste a public GitHub repo. We follow its README quickstart, step by step, on a brand-new machine and publish what happened: every command, its exit code, the log, and a screenshot if it starts a server.</p>
+      <form class="run" id="run-form" novalidate>
+        <label for="repo">Public GitHub repository URL</label>
+        <input id="repo" name="repo" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://github.com/owner/repo" required>
+        <button class="primary" id="go" type="submit">Paste a repo, run it cold</button>
+      </form>
+      <div class="form-msg" id="form-msg" role="status" aria-live="polite"></div>
+      <div class="examples">Try:
+        <button type="button" data-repo="https://github.com/Tharun2075/coldstart-fixture-good">coldstart-fixture-good</button>
+        <button type="button" data-repo="https://github.com/Tharun2075/coldstart-fixture-broken">coldstart-fixture-broken</button>
+      </div>
+    </section>
+    <section class="how" aria-label="How it works">
+      <div><h3>1. Read</h3><p>The README at one exact commit is turned into at most six shell steps. Only commands written in the README are kept.</p></div>
+      <div><h3>2. Run cold</h3><p>Each step runs on a fresh GitHub Actions machine as an unprivileged user, with no secrets and a two-minute limit.</p></div>
+      <div><h3>3. Show</h3><p>A public card with the verdict <em>started cold: yes / no / incomplete</em>, the first failing step and its real error.</p></div>
+    </section>
+  </main>
+  <p class="note">ColdStart runs public code on a throwaway machine. Please do not submit repositories that are sensitive or malicious. HackOdisha 6.0 prototype by Dr. Tharun Reddy Kandukuri. MIT licence.</p>
+</div>
+<script src="/assets/landing.js" defer></script>
+</body>
+</html>
