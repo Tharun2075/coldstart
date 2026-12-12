@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { LOG_TAIL, log, progress, readJson, tail } from "./lib.mjs";
 import { checkContent } from "./materialize.mjs";
 import { APP_DIR } from "./library.mjs";
-import { adaptCommand, retryFor } from "./adapt.mjs";
+import { PY_BUILD_FAIL, adaptCommand, noPythonLine, parseProbe, pyProbeCmd, pyRequirementsOf, retryFor } from "./adapt.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
 const plan = readJson(planPath, {});
@@ -51,6 +51,8 @@ export function carriedVenv(out) {
  *  Each job starts inside its own venv that still sees the system packages; a README venv replaces it. */
 export const DEFAULT_VENV = `${HOME}/.cs-venv`;
 export const uvVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --seed --python ${v} --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
+/** P14 fix 2: a fresh venv on another Python for the one probe retry; pip only, never setuptools seeding. */
+export const freshVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --python ${v} ${DEFAULT_VENV} && uv pip install --python ${DEFAULT_VENV}/bin/python pip && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export const DEFAULT_VENV_CMD = `python3 -m venv --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export function envWithVenv(env, venv) {
   if (!venv) return env;
@@ -284,7 +286,9 @@ async function main() {
   result.adaptations = [];
   const note = (n) => { if (n && !result.adaptations.includes(n)) result.adaptations.push(n); };
   const pin = /^3\.(?:8|9|10|11)$/.test(plan.python_pin?.version ?? "") ? plan.python_pin : null;
+  let pyProbed = false; // P14 fix 2: the repo's own Python pin wins; the wheel probe runs at most once
   if (pin) {
+    pyProbed = true;
     const pv = runAs(uvVenvCmd(pin.version), WS, 180000);
     if ((await pv.done).code === 0) { venv = DEFAULT_VENV; note(`used Python ${pin.version} from ${pin.from}`); }
   }
@@ -406,10 +410,24 @@ async function main() {
         }
         if (ctx.npmLog || ctx.packageManager) re = retryFor(cmd, text, ctx);
       }
+      // P14 fix 2: pinned packages without a build for our Python 3.12: probe 3.12 -> 3.9 with prebuilt wheels only,
+      // retry ONCE in a fresh venv on the newest that resolves, pins unchanged; none resolves -> grey, package named.
+      let pyNone = null;
+      if (r.code !== 0 && !r.timedOut && !re && !pyProbed && PY_BUILD_FAIL.test(stripMark(out)) && pyRequirementsOf(adapted(s))) {
+        pyProbed = true;
+        const pr = runAs(pyProbeCmd(pyRequirementsOf(adapted(s))), carriedCwd(out, cwd), 150000);
+        await pr.done;
+        const got = parseProbe(stripMark(pr.output()));
+        log(`  python probe: ${got ? (got.version ?? "none") : "could not run"}`);
+        if (got?.version && got.version !== "3.12")
+          re = { command: adapted(s), venvPython: got.version, fresh: true,
+            note: `${got.pkg ? `${got.pkg} has` : "the pinned packages have"} no build for Python 3.12; we used ${got.version} (uv), pins unchanged` };
+        else if (got?.none) pyNone = noPythonLine(got.pkg);
+      }
       const left = limit - (Date.now() - t0);
       if (re && left > 30000) {
         let ok = true;
-        if (re.venvPython) ok = (await runAs(uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
+        if (re.venvPython) ok = (await runAs(re.fresh ? freshVenvCmd(re.venvPython) : uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
         if (ok) {
           log(`  retry: ${re.note}`);
           const again = runAs(guardCd(re.command), cwd, left, { venv: re.venvPython ? DEFAULT_VENV : venv });
@@ -419,6 +437,7 @@ async function main() {
           note(re.note);
         }
       }
+      if (pyNone) { out = `${out}\n${pyNone}\n`; note(pyNone.replace(/^\[coldstart\] /, "")); }
       s.duration_ms = Date.now() - t0;
       s.exit_code = r.timedOut ? null : r.code;
       s.status = r.timedOut ? "timed_out" : r.code === 0 ? "passed" : "failed";

@@ -154,6 +154,10 @@ function decideBlameCore(step, ctx) {
     return { blame: "environment", reason: "our runner could not finish the step (it was interrupted)" };
   if (DOCKER_RE.test(log))
     return { blame: "environment", reason: "our runner could not give the step a Docker daemon (none is given to repository code)" };
+  // P14 fix 2: our Python probe found no Python 3.12..3.9 with ready-made builds for the README's pins.
+  const noPy = /\[coldstart\] no Python from 3\.12 down to 3\.9 has ready-made builds for (.{1,120}?); pins unchanged/.exec(log);
+  if (noPy)
+    return { blame: "environment", reason: `our runner could not find a Python (3.12 down to 3.9) with ready-made builds for ${noPy[1]}; the pins were kept as written, so this is not decided` };
   if (NETWORK_RE.test(log))
     return { blame: "environment", reason: "our runner could not reach the network or package registry" };
   if (SELF_INSTALL_RE.test(log))

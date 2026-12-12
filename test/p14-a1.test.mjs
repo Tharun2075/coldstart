@@ -70,3 +70,51 @@ test("fix1: npm log command and packageManager parser", () => {
   assert.equal(packageManagerOf("not json"), null);
   assert.equal(packageManagerOf('{"packageManager":3}'), null);
 });
+
+import { PY_BUILD_FAIL, noPythonLine, parseProbe, pyBlocker, pyProbeCmd, pyRequirementsOf, pythonPin, requiresPythonOf, requiresPythonPick } from "../runner/adapt.mjs";
+import { freshVenvCmd } from "../runner/execute.mjs";
+import { decideBlame } from "../runner/blame.mjs";
+
+test("fix2: requires-python pins a version only when it rules out 3.12", () => {
+  assert.equal(requiresPythonPick(">=3.8,<3.11"), "3.10");
+  assert.equal(requiresPythonPick(">=3.9"), null);
+  assert.equal(requiresPythonPick("==3.9.*"), "3.9");
+  assert.equal(requiresPythonPick("~3.10"), "3.10");
+  assert.equal(requiresPythonPick("^3.9"), null);
+  assert.equal(requiresPythonPick("<3.8"), null, "nothing we offer fits -> no pin");
+  assert.equal(requiresPythonOf('[project]\nname = "x"\nrequires-python = ">=3.8, <3.12"\n'), ">=3.8, <3.12");
+  assert.equal(requiresPythonOf('[tool.poetry.dependencies]\npython = "~3.9"\nflask = "^2"\n'), "~3.9");
+  assert.deepEqual(pythonPin({ requiresPython: ">=3.8,<3.12" }), { version: "3.11", from: "pyproject requires-python" });
+  assert.deepEqual(pythonPin({ pythonVersion: "3.9.7", requiresPython: "<3.11" }), { version: "3.9", from: ".python-version" }, ".python-version first");
+});
+
+test("fix2: build failures are detected and the requirements file is found", () => {
+  assert.ok(PY_BUILD_FAIL.test("error: subprocess-exited-with-error\n  Getting requirements to build wheel did not run successfully."));
+  assert.ok(PY_BUILD_FAIL.test("ERROR: Failed building wheel for somepkg"));
+  assert.ok(!PY_BUILD_FAIL.test("ModuleNotFoundError: No module named 'flask'"));
+  assert.equal(pyRequirementsOf("pip install -r requirements/base.txt"), "requirements/base.txt");
+  assert.equal(pyRequirementsOf("python3 -m pip install -e ."), "pyproject.toml");
+  assert.equal(pyRequirementsOf("pip install somepkg"), null);
+  assert.equal(pyRequirementsOf("npm install -r x"), null);
+});
+
+test("fix2: probe tries 3.12 down to 3.9 with wheels only; output parsed", () => {
+  const c = pyProbeCmd("requirements.txt");
+  assert.match(c, /for v in 3\.12 3\.11 3\.10 3\.9;/);
+  assert.match(c, /--only-binary :all:/);
+  assert.doesNotMatch(c, /setuptools/);
+  assert.deepEqual(parseProbe("__CS_PY__=err=Because numpy==1.21.2 has no wheels with a matching Python ABI tag\n__CS_PY__=3.9\n"), { version: "3.9", pkg: "numpy==1.21.2" });
+  assert.deepEqual(parseProbe("__CS_PY__=err=x\n__CS_PY__=none"), { none: true, pkg: null });
+  assert.equal(parseProbe("uv: command not found"), null);
+  assert.equal(parseProbe("__CS_PY__=missing"), null);
+  assert.equal(pyBlocker("Because only somepkg<=0.3 is available and you require somepkg>0.4"), "somepkg<=0.3");
+});
+
+test("fix2: fresh venv never seeds setuptools; no-version result is grey with the package named", () => {
+  assert.doesNotMatch(freshVenvCmd("3.9"), /--seed|setuptools/);
+  assert.match(freshVenvCmd("3.9"), /uv venv --python 3\.9 /);
+  const b = decideBlame({ index: 0, status: "failed", exit_code: 1, command: "pip install -r requirements.txt",
+    log_tail: "ERROR: Failed building wheel for oldpkg\n" + noPythonLine("oldpkg==0.1") + "\n" });
+  assert.equal(b.blame, "environment");
+  assert.match(b.reason, /oldpkg==0\.1/);
+});

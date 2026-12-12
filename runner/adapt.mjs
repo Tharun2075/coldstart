@@ -55,15 +55,86 @@ export function retryFor(cmd, logText, ctx = {}) {
 
 /** Python version the repo asks for: .python-version, runtime.txt, or a README "Python 3.x" without "+".
  *  Only 3.8-3.11 count (3.12 is the runner's own). */
-export function pythonPin({ pythonVersion, runtime, readme } = {}) {
+export function pythonPin({ pythonVersion, runtime, readme, requiresPython } = {}) {
   const pick = (v, from) => {
     const m = /^3\.(\d+)/.exec(String(v ?? "").trim());
     return m && +m[1] >= 8 && +m[1] <= 11 ? { version: `3.${m[1]}`, from } : null;
   };
   return pick(pythonVersion, ".python-version")
     ?? pick(/python-(3\.\d+)/.exec(String(runtime ?? ""))?.[1], "runtime.txt")
+    ?? pick(requiresPythonPick(requiresPython), "pyproject requires-python")
     ?? pick(/\bpython\s*(?:version\s*)?(3\.\d+)(?![\d.+])(?!\s*(?:\+|or\s+(?:higher|later|above|newer)))/i.exec(String(readme ?? ""))?.[1], "README");
 }
+
+/** The `requires-python` value from a pyproject.toml text ([project] table or Poetry's `python = "..."`), or null. */
+export function requiresPythonOf(pyproject) {
+  const t = String(pyproject ?? "");
+  return /^\s*requires-python\s*=\s*["']([^"'\n]{1,80})["']/m.exec(t)?.[1]
+    ?? /\[tool\.poetry\.dependencies\][^[]*?^\s*python\s*=\s*["']([^"'\n]{1,80})["']/ms.exec(t)?.[1] ?? null;
+}
+/** Newest of 3.12..3.8 that a requires-python spec allows, only when it rules out 3.12 (our default); else null. */
+export function requiresPythonPick(spec) {
+  if (!spec) return null;
+  const parts = String(spec).split(",").map((x) => x.trim()).filter(Boolean);
+  const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]);
+  const ok = (minor) => parts.every((p) => {
+    const m = /^(>=|<=|==|!=|~=|>|<|\^|~)?\s*(\d+)(?:\.(\d+|\*))?(?:\.[\d*]+)?$/.exec(p);
+    if (!m) return true; // unknown form: no opinion
+    const v = [3, minor], w = [+m[2], m[3] === undefined || m[3] === "*" ? null : +m[3]];
+    const c = cmp(v, [w[0], w[1] ?? 0]);
+    switch (m[1] ?? "==") {
+      case ">=": return c >= 0;
+      case ">": return w[1] === null ? v[0] > w[0] : c > 0;
+      case "<=": return c <= 0;
+      case "<": return c < 0;
+      case "!=": return w[1] === null ? v[0] !== w[0] : c !== 0;
+      case "~=": return c >= 0 && v[0] === w[0];
+      case "~": return w[1] === null ? v[0] === w[0] : c === 0;
+      case "^": return c >= 0 && v[0] === w[0];
+      default: return w[1] === null ? v[0] === w[0] : c === 0;
+    }
+  });
+  if (ok(12)) return null;
+  for (const minor of [11, 10, 9, 8]) if (ok(minor)) return `3.${minor}`;
+  return null;
+}
+
+/** P14 fix 2: a pip install failed because a pinned package has no ready-made build (wheel) for our Python. */
+export const PY_BUILD_FAIL = /Failed (?:to )?build(?:ing)? wheel|Could not build wheels|metadata-generation-failed|subprocess-exited-with-error|failed-wheel-build|Getting requirements to build wheel did not run successfully|No matching distribution found for|Cannot import 'setuptools\.build_meta'/i;
+/** Requirements the failed pip command installed: `-r <file>` or `pip install .` (pyproject), else null. */
+export function pyRequirementsOf(cmd) {
+  const c = String(cmd ?? "");
+  if (!/\bpip3?\s+install\b|\bpython3?\s+-m\s+pip\s+install\b/.test(c)) return null;
+  const r = /(?:^|\s)(?:-r|--requirement)[\s=]+([\w./-]+)/.exec(c);
+  if (r) return r[1].includes("..") ? null : r[1];
+  return /\binstall\s+(?:-e\s+|--editable\s+)?\.(?:\s|$|\[)/.test(c) ? "pyproject.toml" : null;
+}
+export const PY_PROBE_VERSIONS = ["3.12", "3.11", "3.10", "3.9"];
+const PROBE_MARK = "__CS_PY__=";
+/** Shell probe: newest Python (3.12 down to 3.9) whose prebuilt wheels satisfy the unchanged pins. */
+export function pyProbeCmd(req) {
+  const f = JSON.stringify(String(req));
+  return `[ -f ${f} ] || { echo ${PROBE_MARK}missing; exit 0; }; for v in ${PY_PROBE_VERSIONS.join(" ")}; do `
+    + `e=$(uv pip compile ${f} --python-version "$v" --only-binary :all: --quiet --no-header -o /dev/null 2>&1) && { echo ${PROBE_MARK}$v; exit 0; }; `
+    + `[ "$v" = 3.12 ] && echo "${PROBE_MARK}err=$(printf '%s' "$e" | tr '\n' ' ' | cut -c1-400)"; done; echo ${PROBE_MARK}none`;
+}
+/** Package named in uv's "no solution" text, or null. */
+export function pyBlocker(text) {
+  for (const m of String(text ?? "").matchAll(/(?:no versions? of|there is no version of|Because(?: only)?|only)\s+([A-Za-z0-9][\w.-]*(?:[<>=!~]=?[\w.*]+)?)/gi))
+    if (!/^(?:the|your|you|requirements?|all|of|only|we|there|no|python)$/i.test(m[1])) return m[1];
+  return null;
+}
+/** Probe output -> {version, pkg} (a version resolves), {none: true, pkg} (none does), or null (probe could not run). */
+export function parseProbe(out) {
+  const marks = String(out ?? "").split("\n").filter((l) => l.startsWith(PROBE_MARK)).map((l) => l.slice(PROBE_MARK.length).trim());
+  const pkg = pyBlocker(marks.find((m) => m.startsWith("err="))?.slice(4));
+  const last = marks.filter((m) => !m.startsWith("err=")).pop();
+  if (last && PY_PROBE_VERSIONS.includes(last)) return { version: last, pkg };
+  if (last === "none") return { none: true, pkg };
+  return null;
+}
+/** The grey line the card shows when no Python 3.12..3.9 has builds for the pins (blame reads it). */
+export const noPythonLine = (pkg) => `[coldstart] no Python from 3.12 down to 3.9 has ready-made builds for ${pkg || "a pinned package"}; pins unchanged, we stopped`;
 
 const NODE_RUN = /^(?:npm\s+(?:run\s+)?(?:dev|start|serve|preview)|npm\s+run\s+\S+|(?:yarn|pnpm|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)|npx\s+(?:next|vite|react-scripts)\b)/;
 const NODE_INSTALL = /\b(?:npm\s+(?:install|i|ci)|yarn(?:\s+install)?\s*(?:$|&&|;)|pnpm\s+(?:install|i)|bun\s+(?:install|i))\b/;

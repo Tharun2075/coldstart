@@ -14,7 +14,7 @@ import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } 
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
 import { detectStandard, inferredNote } from "./infer.mjs";
-import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin } from "./adapt.mjs";
+import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin, requiresPythonOf } from "./adapt.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -439,7 +439,8 @@ async function main() {
     const ii = implicitInstall(plan.steps, dirs?.files);
     plan.steps = ii.steps; adaptNotes.push(...ii.notes);
     const pin = pythonPin({ pythonVersion: dirs?.files?.has(".python-version") ? await raw(".python-version") : null,
-      runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme });
+      runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme,
+      requiresPython: dirs?.files?.has("pyproject.toml") ? requiresPythonOf(await raw("pyproject.toml")) : null });
     if (pin) plan.python_pin = pin;
     // P12: the README gives no run steps: try the standard way from the project's own files (runner/infer.mjs).
     // These steps are never README steps: the card says so, and a failure never blames the README.
