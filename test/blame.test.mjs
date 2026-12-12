@@ -95,3 +95,12 @@ test("blame: running example code the README says to save first is ours; a missi
   assert.equal(decideBlame(step, { createHints: hints }).blame, "environment");
   assert.equal(decideBlame(step, { createHints: createHints("Run: go run main.go", ["go run main.go"]) }).blame, "readme");
 });
+
+test("ModuleNotFoundError is a README fault, not a network fault (ENOTFOUND needs a word boundary)", () => {
+  const log = "Traceback (most recent call last):\n  File \"~/ws/app.py\", line 1, in <module>\n    import jieba\nModuleNotFoundError: No module named 'jieba'\n";
+  const b = decideBlame(fail("python app.py", 1, log), { prereqs: "" });
+  assert.equal(b.blame, "readme");
+  assert.doesNotMatch(b.reason, /network/);
+  const n = decideBlame(fail("npm install", 1, "npm error code ENOTFOUND\nnpm error getaddrinfo ENOTFOUND registry.npmjs.org"), { prereqs: "" });
+  assert.equal(n.blame, "environment");
+});

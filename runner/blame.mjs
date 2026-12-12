@@ -13,7 +13,7 @@
 export const BASELINE_TOOLS = ["node", "npm", "npx", "corepack", "pnpm", "pnpx", "yarn", "yarnpkg", "bun", "bunx",
   "python", "python3", "pip", "pip3", "uv", "uvx", "go", "gofmt", "make", "git", "curl", "bash", "sh"];
 
-const NETWORK_RE = /ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN|getaddrinfo|socket hang up|Could not resolve host|Temporary failure in name resolution|TLS handshake timeout|i\/o timeout|429 Too Many Requests|toomanyrequests|rate limit(ed| exceeded)?\b|503 Service Unavailable|502 Bad Gateway|ERR_SOCKET_TIMEOUT|network is unreachable|Connection timed out|Read timed out/i;
+const NETWORK_RE = /\b(?:ETIMEDOUT|ECONNRESET|ENOTFOUND|EAI_AGAIN)\b|getaddrinfo|socket hang up|Could not resolve host|Temporary failure in name resolution|TLS handshake timeout|i\/o timeout|429 Too Many Requests|toomanyrequests|rate limit(ed| exceeded)?\b|503 Service Unavailable|502 Bad Gateway|ERR_SOCKET_TIMEOUT|network is unreachable|Connection timed out|Read timed out/i;
 const DOCKER_RE = /docker\.sock|Cannot connect to the Docker daemon|unable to get image|permission denied while trying to connect to the docker/i;
 const INTERACTIVE_RE = /(creation|operation|setup|installation) (was )?cancell?ed|force closed the prompt|not a TTY|ERR_TTY_INIT_FAILED|Inappropriate ioctl for device/i;
 const RUN_FILE_RE = /^\s*(?:go run|python3?|node|bun|deno run|ruby)\s+([\w./-]+\.(?:go|py|js|mjs|ts|rb))\b/;
