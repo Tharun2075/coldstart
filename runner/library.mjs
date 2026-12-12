@@ -102,3 +102,20 @@ export function applyLibrarySetup(steps, manifests) {
     `mkdir -p ${APP_DIR} && cd ${APP_DIR} && python3 -m pip install --user --break-system-packages ${WS_DIR}`, 120);
   return { steps: [first, ...steps], notes: [`README is the page of Python package ${k.pkg}: its example ran in a fresh folder (${APP_DIR}) with this checkout installed`] };
 }
+
+/** 3. readmeProbe: the README tells the reader which local page to open ("visit http://localhost:8080/ping").
+ *  A server step probed at "/" on that port is probed at the README's page instead; still needs a real HTTP answer. */
+export function readmeProbe(steps, readme) {
+  const notes = [];
+  const out = steps.map((s) => {
+    if (s.kind !== "server" || !s.ready_url) return s;
+    let u; try { u = new URL(s.ready_url); } catch { return s; }
+    if (u.pathname !== "/" || u.search) return s;
+    const re = new RegExp(`https?://(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0):${u.port}(/[A-Za-z0-9._~/-]*[A-Za-z0-9_~-])`, "g");
+    const paths = [...new Set([...String(readme).matchAll(re)].map((x) => x[1]))];
+    if (paths.length !== 1) return s; // none, or ambiguous: keep "/"
+    notes.push(`README says to open ${u.hostname}:${u.port}${paths[0]}; that page was probed instead of '/'`);
+    return { ...s, ready_url: `${u.protocol}//${u.host}${paths[0]}` };
+  });
+  return { steps: out, notes };
+}

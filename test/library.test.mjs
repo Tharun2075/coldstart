@@ -1,7 +1,7 @@
 // P6 runner rules: README clone-target folder, and a library's example run in a fresh project (runner/library.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyCloneTarget, applyLibrarySetup, cloneTargets, goModule, libraryKind, pyName, APP_DIR, WS_DIR } from "../runner/library.mjs";
+import { applyCloneTarget, applyLibrarySetup, cloneTargets, goModule, libraryKind, pyName, APP_DIR, WS_DIR, readmeProbe } from "../runner/library.mjs";
 import { decideBlame } from "../runner/blame.mjs";
 import { freshDirProblem } from "../runner/coverage.mjs";
 import { sanitizeSteps, verdictOf } from "../src/validate.ts";
@@ -100,4 +100,15 @@ test("library: a passed setup step alone is never the proof", () => {
   const w = verdictOf({ status: "passed", steps: [{ kind: "command", setup: true, status: "passed", command: "python3 -m pip install /home/coldstart/ws" },
     { kind: "server", status: "passed", command: "flask run", ready_url: "http://localhost:5000/", http_status: 200 }] });
   assert.equal(w.outcome, "started");
+});
+
+test("probe: the README's own local page is probed instead of '/'; none or several keep '/'", () => {
+  const srv = { ...cmd("go run main.go", "server"), ready_url: "http://127.0.0.1:8080/" };
+  const r = readmeProbe([srv], "3. Open your browser and visit [`http://localhost:8080/ping`](http://localhost:8080/ping)");
+  assert.equal(r.steps[0].ready_url, "http://127.0.0.1:8080/ping");
+  assert.equal(r.notes.length, 1);
+  assert.equal(readmeProbe([srv], "visit http://localhost:3000/ping").steps[0].ready_url, srv.ready_url); // other port
+  assert.equal(readmeProbe([srv], "see http://localhost:8080/a and http://localhost:8080/b").steps[0].ready_url, srv.ready_url);
+  assert.equal(readmeProbe([srv], "visit http://localhost:8080/").steps[0].ready_url, srv.ready_url);
+  assert.equal(readmeProbe([srv], "visit http://localhost:8080/x;rm").steps[0].ready_url, "http://127.0.0.1:8080/x");
 });
