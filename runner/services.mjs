@@ -59,3 +59,23 @@ export function serviceEnv(dbs, envText = "") {
 export const serviceNote = (dbs, readme = "") => dbs.length
   ? `we started a throwaway ${dbs.map((k) => SERVICES[k].label).join(" and ")} the ${
     dbs.every((k) => SERVICES[k].re.test(String(readme))) ? "README" : "README or its .env example"} names` : null;
+
+// P10: an .env value a reader must replace: empty, or a placeholder like your_key / xxx / <password> / changeme.
+const PLACEHOLDER = /^$|^<[^>]*>$|<[^>]+>|^(?:your|my|enter|insert|add|put|replace)[_\- ]|^x{3,}$|^\*{3,}$|changeme|change_me|placeholder|^todo$|^null$|^none$|^\.\.\.$/i;
+const NOT_SECRET = /^(?:PORT|HOST|HOSTNAME|NODE_ENV|ENV|DEBUG|LOG_LEVEL|TZ|FLASK_ENV|FLASK_APP|APP_ENV|BASE_URL|CLIENT_URL|FRONTEND_URL|PUBLIC_URL|VITE_API_URL|REACT_APP_API_URL|NEXT_PUBLIC_API_URL)$/i;
+const SECRET_NAME = /KEY|SECRET|TOKEN|PASSWORD|PASS\b|CREDENTIAL|_URI$|_URL$|DSN/i;
+/** Keys the app needs that nobody can fill for it: an .env example key (or a KEY=value line the README shows for a
+ *  secret-like name) whose value is empty or a placeholder, and that serviceEnv does not fill with our throwaway
+ *  database. A .env.example whose values are localhost DB URLs or real defaults gives []. */
+export function secretsNeeded(envText = "", filled = [], readme = "") {
+  const have = new Set(filled.map((s) => String(s).split("=")[0]));
+  const out = new Set();
+  const consider = (n, v, fromReadme) => {
+    if (have.has(n) || NOT_SECRET.test(n) || !PLACEHOLDER.test(String(v).trim())) return;
+    if (fromReadme && !SECRET_NAME.test(n)) return;
+    out.add(n);
+  };
+  for (const [n, v] of parseEnv(envText)) consider(n, v, false);
+  for (const [n, v] of parseEnv(readme)) consider(n, v, true);
+  return [...out].slice(0, 12);
+}

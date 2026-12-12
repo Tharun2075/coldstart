@@ -187,11 +187,24 @@ export function thirdPartyRedProof(p: { first_failure?: any; coverage?: any }): 
  *  an outside account, say that plainly first (P8): it is the README's own requirement, not a ColdStart gap. */
 const NEEDS_DB_OR_SECRETS = /\(database\)|\bdatabase\b|postgres|mysql|mongo|supabase|redis|sqlite|\.env\b|api[ _-]?keys?\b|secret|credential|access token/i;
 const NEEDS_OUTSIDE = /\(external_service\)|metamask|wallet|oauth|firebase project|cloud account/i;
-export function coverageGreyReason(why: string): string {
+const NEEDS_DB = /\(database\)|\bdatabase\b|postgres|mysql|mongo|supabase|redis|sqlite/i;
+/** P10: `secretsNeeded` (from the runner) lists .env keys with no usable value that our throwaway database does not
+ *  fill. Only those make a row "needs secret keys"; a .env.example of localhost DB URLs is filled by the P9 service
+ *  and is not grey for secrets. Undefined (runs before P10) keeps the old wording. */
+export function coverageGreyReason(why: string, secretsNeeded?: unknown, services?: unknown): string {
   const tail = why ? ` (${why.slice(0, 200)})` : "";
-  if (NEEDS_DB_OR_SECRETS.test(why)) return `not verified: needs a database / secret keys the README lists; a judge would need them too${tail}`;
+  const plain = `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}`;
+  if (!Array.isArray(secretsNeeded)) {
+    if (NEEDS_DB_OR_SECRETS.test(why)) return `not verified: needs a database / secret keys the README lists; a judge would need them too${tail}`;
+    if (NEEDS_OUTSIDE.test(why)) return `not verified: needs an outside account or service the README lists; a judge would need it too${tail}`;
+    return plain;
+  }
+  const keys = secretsNeeded.filter((k): k is string => typeof k === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)).slice(0, 4);
+  if (keys.length) return `not verified: needs secret keys the README's .env lists with no default (${keys.join(", ")}); a judge would need them too${tail}`;
   if (NEEDS_OUTSIDE.test(why)) return `not verified: needs an outside account or service the README lists; a judge would need it too${tail}`;
-  return `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}`;
+  const started = Array.isArray(services) && services.length > 0;
+  if (NEEDS_DB.test(why) && !started) return `not verified: needs a database the README lists that we could not start; a judge would need it too${tail}`;
+  return plain;
 }
 
 /** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
@@ -219,7 +232,7 @@ export const SMOKE_LABEL = "CLI/library smoke check passed, not an app start";
 /** Card text when Prune Shield refuses a README as a prompt injection (same string in runner/extract.mjs). */
 export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt injection)";
 
-export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any }):
+export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any; secrets_needed?: unknown; services?: unknown }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
   const st = p?.status ?? "";
   if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
@@ -266,7 +279,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   // "the README forgets X" as incomplete (live 2026-12-11, card db9gz7wuyrwa), which is the fault itself, not a bad plan.
   if (st === "failed" && p.coverage?.verdict === "incomplete" && !README_VERDICT_REPOS.has(repoKey(p))) {
     const why = (Array.isArray(p.coverage.reasons) ? p.coverage.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 3).join("; ");
-    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: coverageGreyReason(why) };
+    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: coverageGreyReason(why, p.secrets_needed, p.services) };
   }
   if (b === "readme") {
     if (readmeVerdictAllowed(repoKey(p)) || thirdPartyRedProof(p))
