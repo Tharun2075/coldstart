@@ -1,5 +1,14 @@
 # ColdStart
 
+Demo walkthrough (2:56): link coming
+
+<p>
+<img src="docs/shots/1-landing.png" width="24%" alt="ColdStart landing page: an AI summary's guess beside a real cold run that failed with exit 127, and the box to paste a repository URL">
+<img src="docs/shots/2-queued.png" width="24%" alt="Evidence card while the run is in progress: Running the README on the clean machine, steps still waiting">
+<img src="docs/shots/3-error.png" width="24%" alt="Error state: an invalid repository URL shows the message Paste a repository URL like https://github.com/owner/repo">
+<img src="docs/shots/4-pass.png" width="24%" alt="Finished pass card for http-party/http-server: Started cold yes, server answered HTTP 200 on the runner's loopback">
+</p>
+
 **ColdStart runs a repo's README on a clean machine and shows every step pass or fail.**
 
 An AI summary of a repository says "looks easy to run". ColdStart does not guess: it reads the
