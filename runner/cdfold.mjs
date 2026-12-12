@@ -127,8 +127,15 @@ export function foldCd(steps, readme, repoName, dirs = null) {
     const body = String(s.command ?? "").split("\n");
     let stuck = false;
     while (body.length) {
-      const L = body[0].trim().replace(/^\$\s+/, "");
+      let L = body[0].trim().replace(/^\$\s+/, "");
       if (!L) { body.shift(); continue; }
+      // P19: "cd frontend or backend" names alternatives a reader picks from; run the first that exists.
+      const alt = /^cd\s+([\w./-]+(?:\s+or\s+[\w./-]+)+)\s*$/i.exec(L);
+      if (alt) {
+        const opts = alt[1].split(/\s+or\s+/i);
+        const hit = opts.find((o) => resolveCd(cwd ?? cur ?? ".", o, names, dirs));
+        if (hit) { notes.push(`README's '${L.slice(0, 60)}' lists alternatives; we ran '${hit}'`); L = `cd ${hit}`; }
+      }
       const m = CD_LINE.exec(L) ?? CD_AND.exec(L);
       if (!m) break;
       const r = resolveCd(cwd ?? cur ?? ".", m[1], names, dirs);

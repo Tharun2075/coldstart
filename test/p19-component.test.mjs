@@ -42,3 +42,12 @@ test("a root file wins for a sub-folder step only when it is the one home", () =
   const r = uniqueFileCd([step("pip install -r requirements.txt", "web")], files);
   assert.equal(r.steps[0].cwd, ".");
 });
+
+test("P19: 'cd fontend or backend or admin' runs in the first alternative that exists, with a note", async () => {
+  const { foldCd } = await import("../runner/cdfold.mjs");
+  const dirs = new Set(["frontend", "backend", "admin"]);
+  const r = foldCd([{ title: "a", command: "cd fontend or backend or admin", cwd: ".", kind: "command" },
+    { title: "b", command: "npm install", cwd: ".", kind: "command" }], "", "Foody", dirs);
+  assert.deepEqual(r.steps.map((s) => [s.command, s.cwd]), [["npm install", "backend"]]);
+  assert.match(r.notes.join(" "), /alternatives/);
+});
