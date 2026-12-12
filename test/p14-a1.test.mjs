@@ -206,3 +206,57 @@ test("fix6: requestedFile reads the file each tool asks for", () => {
   assert.equal(requestedFile("python -m http.server"), null);
   assert.equal(requestedFile("echo hi"), null);
 });
+
+// ---- Fix 4: Django fixed allow-list (synthetic fixtures) ----
+import { detectStandard as detectDj } from "../runner/infer.mjs";
+import { importsOf, installedApps } from "../runner/django.mjs";
+
+const MANAGE = "import os, sys\n\ndef main():\n    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'site_cfg.settings')\n    from django.core.management import execute_from_command_line\n    execute_from_command_line(sys.argv)\n";
+const SETTINGS = (apps, engine = "django.db.backends.sqlite3", extra = "") => `from pathlib import Path\n${extra}\nINSTALLED_APPS = [\n    'django.contrib.admin',\n    'django.contrib.auth',\n${apps.map((a) => `    '${a}',`).join("\n")}\n]\nROOT_URLCONF = 'site_cfg.urls'\nDATABASES = {\n    'default': {\n        'ENGINE': '${engine}',\n        'NAME': 'db.sqlite3',\n    }\n}\n`;
+const djRepo = (over = {}) => {
+  const m = { "manage.py": MANAGE, "site_cfg/__init__.py": "", "site_cfg/settings.py": SETTINGS(["notes.apps.NotesConfig", "rest_framework"]),
+    "site_cfg/urls.py": "from django.urls import path, include\nurlpatterns = [path('', include('notes.urls'))]\n",
+    "notes/__init__.py": "", "notes/apps.py": "from django.apps import AppConfig\nclass NotesConfig(AppConfig):\n    name = 'notes'\n",
+    "notes/models.py": "from django.db import models\n", "notes/urls.py": "from django.urls import path\nfrom . import views\n",
+    "notes/views.py": "from django.shortcuts import render\nfrom .helpers import tidy\n", "notes/helpers.py": "import json\nfrom PIL import Image\n", ...over };
+  for (const k of Object.keys(m)) if (m[k] === null) delete m[k];
+  return { files: new Set(Object.keys(m)), read: async (p) => m[p] ?? null };
+};
+
+test("fix4: imports and INSTALLED_APPS are read statically, docs and comments ignored", () => {
+  assert.deepEqual(importsOf("import os, json as j\nfrom .models import A, B\n# import fake\n\"\"\"\nimport ghost\n\"\"\"\n").map((x) => x.mod), ["models", "os", "json"]);
+  assert.deepEqual(installedApps(SETTINGS(["notes", "corsheaders"])), ["django.contrib.admin", "django.contrib.auth", "notes", "corsheaders"]);
+});
+
+test("fix4: no dependency list -> install only mapped names found by following local imports, migrate before runserver", async () => {
+  const p = await detectDj(djRepo());
+  assert.equal(p.steps.length, 3, JSON.stringify(p));
+  assert.match(p.steps[0].command, /pip install Django djangorestframework pillow$/); // PIL found two hops away (urls -> views -> helpers)
+  assert.equal(p.steps[1].command, "python manage.py migrate");
+  assert.equal(p.steps[2].command, "python manage.py runserver 127.0.0.1:8000");
+  assert.equal(p.note, "no dependency list; we inferred Django, djangorestframework, pillow from imports, latest versions, nothing pinned");
+});
+
+test("fix4: unknown third-party import stays grey naming it; never a guessed pip name", async () => {
+  const p = await detectDj(djRepo({ "notes/helpers.py": "import json\nimport zorbleplot\n" }));
+  assert.equal(p.steps.length, 0);
+  assert.match(p.reason, /zorbleplot \(imported in notes\/helpers\.py\) is not on our fixed list/);
+  const q = await detectDj(djRepo({ "site_cfg/settings.py": SETTINGS(["notes", "mystery_widgets"]) }));
+  assert.match(q.reason, /mystery_widgets .*INSTALLED_APPS/);
+});
+
+test("fix4: configured non-sqlite database stays grey even with requirements.txt; unreadable settings stay grey", async () => {
+  const p = await detectDj(djRepo({ "site_cfg/settings.py": SETTINGS(["notes"], "django.db.backends.postgresql"), "requirements.txt": "Django\n" }));
+  assert.equal(p.steps.length, 0);
+  assert.match(p.reason, /settings use django\.db\.backends\.postgresql; we never swap/);
+  const q = await detectDj(djRepo({ "site_cfg/settings.py": null }));
+  assert.equal(q.steps.length, 0);
+  assert.match(q.reason, /settings module site_cfg\.settings is not in the repo/);
+});
+
+test("fix4: with requirements.txt the list installs as before, plus migrate before runserver", async () => {
+  const p = await detectDj(djRepo({ "requirements.txt": "Django\n", "notes/helpers.py": "import zorbleplot\n" }));
+  assert.equal(p.from, "requirements.txt");
+  assert.deepEqual(p.steps.map((s) => s.command.split("\n").pop()), ["pip install -r requirements.txt", "python manage.py migrate", "python manage.py runserver 127.0.0.1:8000"]);
+  assert.equal(p.note, undefined);
+});

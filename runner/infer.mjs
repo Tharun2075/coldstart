@@ -6,12 +6,16 @@
 //     dot folders); one page (or the one most linked from the others) is served only when every local file it
 //     links (src/href) exists; a tie, a missing file or a dapp (truffle/hardhat config, web3/ethers/wallet code)
 //     stays grey with the reason.
-//  3. requirements.txt or pyproject.toml: venv + install, then manage.py runserver, a streamlit / FastAPI / Flask
+//  3. manage.py importing django (with or without a dependency list): runner/django.mjs, fixed allow-list, sqlite
+//     settings only, migrate before runserver.
+//     requirements.txt or pyproject.toml: venv + install, then a streamlit / FastAPI / Flask
 //     entry found from its imports, or app.py / main.py.
 //  4. go.mod: go run .
 //  5. Dockerfile alone: no steps (the runner has no container daemon), the run stays grey.
 // Every step is marked inferred: true. These are never README steps, so a failure never blames the README.
 // No repo-specific rule lives here: only file names and the standard commands of each toolchain.
+
+import { djangoPlan } from "./django.mjs";
 
 const PREFERRED = ["client", "frontend", "web", "app", "server", "backend", "api", "src", "site", "public", "docs"];
 const PY_NAMES = ["manage.py", "app.py", "main.py", "streamlit_app.py", "server.py", "run.py", "api.py", "application.py", "wsgi.py"];
@@ -182,6 +186,10 @@ export function pyEntry(file, text) {
 async function pythonPlan(dir, files, read) {
   const req = files.has(join(dir, "requirements.txt"));
   const proj = files.has(join(dir, "pyproject.toml"));
+  // P14 A1 fix 4: Django goes through the fixed allow-list (runner/django.mjs), with or without a dependency list.
+  const manage = files.has(join(dir, "manage.py")) ? await read(join(dir, "manage.py")) : null;
+  if (manage != null && pyEntry("manage.py", manage.slice(0, 20000)))
+    return djangoPlan(dir, files, read, req ? "requirements.txt" : proj ? "pyproject.toml" : null, step, server);
   if (!req && !proj) return null;
   const here = [...files].filter((f) => f.endsWith(".py") && (dir === "." ? !f.includes("/") : f.startsWith(`${dir}/`) && !f.slice(dir.length + 1).includes("/")));
   const names = here.map((f) => f.split("/").pop());
