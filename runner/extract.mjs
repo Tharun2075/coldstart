@@ -450,7 +450,7 @@ async function main() {
         return fr.ok ? (await fr.text()).slice(0, 50000) : null;
       } });
       if (std) {
-        plan.inferred = { from: std.from, note: inferredNote(std.from), ...(std.reason ? { reason: std.reason } : {}) };
+        plan.inferred = { from: std.from, note: std.note ? `README gives no run steps; ${std.note}` : inferredNote(std.from), ...(std.reason ? { reason: std.reason } : {}) };
         plan.steps = validateSteps(std.steps).steps.map((s) => ({ ...s, inferred: true }));
         log(`inferred plan from ${std.from}: ${plan.steps.length} steps${std.reason ? ` (${std.reason})` : ""}`);
       }

@@ -118,3 +118,52 @@ test("fix2: fresh venv never seeds setuptools; no-version result is grey with th
   assert.equal(b.blame, "environment");
   assert.match(b.reason, /oldpkg==0\.1/);
 });
+
+import { detectStandard, localRefs, resolveRef } from "../runner/infer.mjs";
+const tree = (t) => ({ files: new Set(Object.keys(t)), read: async (p) => (p in t ? t[p] : null) });
+
+test("fix3: a sole static page 2 levels deep is served when all its local files exist", async () => {
+  const p = await detectStandard(tree({ "README.md": "", "site/pages/home.html": '<link href="../css/a.css"><img src="pic.png"><a href="https://x.test/">x</a><a href="#top">t</a>',
+    "site/css/a.css": "", "site/pages/pic.png": "" }));
+  assert.equal(p.from, "site/pages/home.html");
+  assert.equal(p.steps.length, 1);
+  assert.equal(p.steps[0].cwd, "site", "served from the folder that holds the page and its files");
+  assert.equal(p.steps[0].ready_url, "http://127.0.0.1:8000/pages/home.html");
+  assert.match(p.note, /we served site and opened pages\/home\.html/);
+});
+
+test("fix3: the most linked page wins; a tie stays grey with no steps", async () => {
+  const win = await detectStandard(tree({ "a.html": '<a href="main.html">m</a>', "b.html": '<a href="main.html">m</a>', "main.html": '<a href="a.html">a</a>' }));
+  assert.equal(win.from, "main.html");
+  assert.equal(win.steps[0].ready_url, "http://127.0.0.1:8000/main.html");
+  const tie = await detectStandard(tree({ "one.html": "<p>1</p>", "two.html": "<p>2</p>" }));
+  assert.deepEqual(tie.steps, []);
+  assert.match(tie.reason, /tie/);
+});
+
+test("fix3: a missing local asset keeps it grey; node_modules/dist/.venv pages and 3-deep pages are ignored", async () => {
+  const miss = await detectStandard(tree({ "web/home.html": '<script src="app.js"></script><link href="style.css">', "web/style.css": "" }));
+  assert.deepEqual(miss.steps, []);
+  assert.match(miss.reason, /1 local file .*app\.js/);
+  assert.equal(await detectStandard(tree({ "node_modules/x/index.html": "", "dist/a.html": "", ".venv/b.html": "", "a/b/c/deep.html": "" })), null);
+});
+
+test("fix3: a dapp (truffle/hardhat config or web3/ethers code) stays grey, also with index.html", async () => {
+  const t = await detectStandard(tree({ "truffle-config.js": "", "app/src/index.html": "<p>x</p>" }));
+  assert.deepEqual(t.steps, []);
+  assert.match(t.reason, /local chain \+ wallet \(truffle-config\.js\)/);
+  const page = await detectStandard(tree({ "ui/home.html": '<script src="main.js"></script>', "ui/main.js": "const p = new Web3('http://localhost:8545');" }));
+  assert.deepEqual(page.steps, []);
+  assert.match(page.reason, /web3\/ethers code/);
+  const root = await detectStandard(tree({ "index.html": "<script>window.ethereum.request({})</script>" }));
+  assert.deepEqual(root.steps, []);
+  assert.equal((await detectStandard(tree({ "hardhat.config.ts": "", "index.html": "" }))).steps.length, 0);
+});
+
+test("fix3: localRefs and resolveRef", () => {
+  assert.deepEqual(localRefs(`<a href="mailto:x"></a><img src='i.png'><a href="{{u}}"></a><script src="//cdn.test/x.js"></script><a href="p.html?x=1#y">`), ["i.png", "p.html?x=1#y"]);
+  assert.equal(resolveRef("a/b/p.html", "../c.css", "a/b"), "a/c.css");
+  assert.equal(resolveRef("p.html", "../out.css", "."), null);
+  assert.equal(resolveRef("a/p.html", "/img/x.png", "a"), "a/img/x.png");
+  assert.equal(resolveRef("p.html", "my%20pic.png", "."), "my pic.png");
+});
