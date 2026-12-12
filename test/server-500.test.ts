@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { probe } from "../runner/execute.mjs";
-import { buildFinal } from "../runner/publish.mjs";
+import { buildFinal, probed, serverError } from "../runner/publish.mjs";
 import { verdictOf } from "../src/validate.ts";
 
 test("a server that always answers HTTP 500: probe records it, the card says HTTP 500, verdict is grey", async () => {
@@ -38,4 +38,12 @@ test("a 500 on the planned URL with no probe record is not trusted (no http_stat
   const plan = { steps: [{ title: "Start", command: "npm start", kind: "server", ready_url: "http://localhost:3000/" }] };
   const fin: any = buildFinal(plan, { steps: [{ status: "failed", http_status: 500, ready_url_hit: "http://evil.example/" }] });
   assert.equal(fin.steps[0].http_status, null);
+});
+
+test("a 500 on the port the server log named (planned 5173, Next.js on 3000) keeps its HTTP code; off-loopback never does", () => {
+  const p = { kind: "server", ready_url: "http://127.0.0.1:5173/" };
+  assert.equal(serverError(p, { http_status: 500, ready_url_hit: "http://[::1]:3000/" }, "failed"), true);
+  assert.equal(probed(p, { http_status: 200, ready_url_hit: "http://localhost:3000/" }), true);
+  assert.equal(probed(p, { http_status: 200, ready_url_hit: "http://evil.example:3000/" }), false);
+  assert.equal(probed(p, { http_status: 200, ready_url_hit: "http://127.0.0.1:3000/admin" }), false);
 });
