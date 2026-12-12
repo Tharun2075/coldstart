@@ -111,3 +111,22 @@ test("multi-line step: a failed 'cd X' line stops the step instead of running th
   assert.equal(guardCd("cd x || mkdir x\nls"), "cd x || mkdir x\nls");
   assert.equal(guardCd("cd a && npm i\ncd $(pwd)/b\nnpm t"), "cd a && npm i\ncd $(pwd)/b\nnpm t");
 });
+
+// P8: a dev server's ready line moves the probe to the port it names and extends the wait; it never passes alone.
+import { readySignal, portVariants, serverDeadline, READY_GRACE_MS } from "../runner/execute.mjs";
+const NEXT_LOG = "\n> voice-prep-ai@0.1.0 dev\n> next dev\n\n   ▲ Next.js 15.4.6\n   - Local:        http://localhost:3000\n   - Network:      http://10.1.0.71:3000\n\n ✓ Starting...\n ✓ Ready in 817ms\n";
+test("probe: Next.js ready line names port 3000 (batch row rzutcbd8rdti, guessed 5173)", () => {
+  assert.deepEqual(readySignal(NEXT_LOG), { ready: true, port: 3000 });
+  assert.deepEqual(readySignal("\x1b[32m  ➜  Local:   http://127.0.0.1:5174/\x1b[0m"), { ready: true, port: 5174 });
+  assert.deepEqual(readySignal("Server listening on port 8000"), { ready: true, port: 8000 });
+  assert.deepEqual(readySignal("app listening on 0.0.0.0:4000"), { ready: true, port: 4000 });
+  assert.deepEqual(readySignal(" ✓ Ready in 2s"), { ready: true, port: null });
+  assert.deepEqual(readySignal("compiling...\nNetwork: http://10.1.0.71:3000"), { ready: false, port: null });
+  assert.deepEqual(portVariants("http://127.0.0.1:5173/", 3000), ["http://127.0.0.1:3000/", "http://localhost:3000/", "http://[::1]:3000/"]);
+});
+test("probe: a ready line only extends the deadline by 60 s, capped by the job budget", () => {
+  assert.equal(serverDeadline(0, 120000, null, 480000), 120000); // no ready line: plain step limit
+  assert.equal(serverDeadline(0, 120000, 100000, 480000), 100000 + READY_GRACE_MS); // seen late: 60 s more
+  assert.equal(serverDeadline(0, 120000, 5000, 480000), 120000); // seen early: never shorter than the step limit
+  assert.equal(serverDeadline(0, 120000, 100000, 130000), 130000); // never past the job budget
+});

@@ -104,6 +104,32 @@ function loopbackVariants(url) {
   return [url, ...hosts.filter((h) => h !== u.hostname).map((h) => `${u.protocol}//${h}:${u.port}${u.pathname}`)];
 }
 
+/** A dev server's own "ready" line (Next.js "Ready in", Vite/Next "Local: http://…", "listening on …") and the
+ *  loopback port it names. It only extends how long we keep probing; it is never a pass by itself. */
+export function readySignal(out) {
+  const text = String(out ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+  const ready = /\bReady in\b|\bLocal:\s+https?:\/\/|\blistening on\b/i.test(text);
+  if (!ready) return { ready: false, port: null };
+  const m = text.match(/\bLocal:\s+https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})/i)
+    || text.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})/i)
+    || text.match(/\blistening on\b[^\n]*?(?:port\s+|:)(\d{2,5})\b/i);
+  const port = m ? Number(m[1]) : null;
+  return { ready: true, port: port && port > 0 && port < 65536 ? port : null };
+}
+
+/** Same path on another port, every loopback host. */
+export function portVariants(url, port) {
+  const u = new URL(url);
+  return ["127.0.0.1", "localhost", "[::1]"].map((h) => `${u.protocol}//${h}:${port}${u.pathname}`);
+}
+
+/** Extra wait after a ready line: up to 60 s more, never past the job budget. */
+export const READY_GRACE_MS = 60000;
+export function serverDeadline(t0, limit, readyAt, remaining) {
+  const base = t0 + limit;
+  return readyAt === null ? base : Math.min(Math.max(base, readyAt + READY_GRACE_MS), t0 + remaining);
+}
+
 async function probe(urls) {
   for (const u of urls) {
     try {
@@ -196,10 +222,18 @@ async function main() {
       const run = runAs(guardCd(s.command), cwd, limit, { background: true });
       let exited = null;
       run.done.then((r) => { exited = r; });
-      const urls = loopbackVariants(s.ready_url);
-      let ready = null;
-      while (!ready && exited === null && Date.now() - t0 < limit) {
+      let urls = loopbackVariants(s.ready_url);
+      let ready = null, readyAt = null, logPort = null;
+      while (!ready && exited === null && Date.now() < serverDeadline(t0, limit, readyAt, remaining)) {
         await sleep(1000);
+        if (readyAt === null) {
+          const sig = readySignal(stripMark(run.output()));
+          if (sig.ready) {
+            readyAt = Date.now(); logPort = sig.port;
+            if (logPort && String(logPort) !== new URL(s.ready_url).port) urls = [...urls, ...portVariants(s.ready_url, logPort)];
+            log(`  server log says ready${logPort ? ` on port ${logPort}` : ""}; probing up to ${READY_GRACE_MS / 1000} s more`);
+          }
+        }
         ready = await probe(urls);
       }
       s.duration_ms = Date.now() - t0;
@@ -217,7 +251,8 @@ async function main() {
       }
       killAll();
       await sleep(500);
-      s.log_tail = tail(stripMark(run.output()));
+      const readyNote = readyAt === null ? "" : `[coldstart] the server log printed a ready line${logPort ? ` naming port ${logPort}` : ""}; probing ran up to ${READY_GRACE_MS / 1000} s more and ${ready ? "the page answered" : "no page answered"}\n`;
+      s.log_tail = readyNote + tail(stripMark(run.output()));
     } else {
       const run = runAs(guardCd(s.command), cwd, limit);
       const r = await run.done;
