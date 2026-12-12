@@ -79,6 +79,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null, container =
       ...(p.kind === "server" && typeof r.still_up === "boolean" ? { still_up: r.still_up } : {}),
       ...(p.kind === "server" && Number.isInteger(r.recheck_status) ? { recheck_status: r.recheck_status } : {}),
       ...(typeof r.compile_error === "string" ? { compile_error: r.compile_error.slice(0, 200) } : {}),
+      ...(typeof r.probe_note === "string" && r.probe_note ? { probe_note: r.probe_note.slice(0, 200) } : {}),
       // P18 fix 3: the README attempt and our retry, kept apart; fixed_by marks a step that passed only after our fix.
       ...(Array.isArray(r.attempts) ? { attempts: r.attempts.slice(0, 2).map((a) => ({ command: String(a?.command ?? "").slice(0, 300),
         exit_code: Number.isInteger(a?.exit_code) ? a.exit_code : null, status: ["passed", "failed", "timed_out"].includes(a?.status) ? a.status : "failed",

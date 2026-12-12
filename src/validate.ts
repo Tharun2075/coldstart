@@ -89,6 +89,7 @@ export function sanitizeSteps(steps: any[]) {
     ...(s?.kind === "server" && typeof s?.still_up === "boolean" ? { still_up: s.still_up } : {}),
     ...(s?.kind === "server" && Number.isInteger(s?.recheck_status) && s.recheck_status >= 0 && s.recheck_status < 600 ? { recheck_status: s.recheck_status } : {}),
     ...(typeof s?.compile_error === "string" && s.compile_error ? { compile_error: s.compile_error.slice(0, 200) } : {}),
+    ...(typeof s?.probe_note === "string" && s.probe_note ? { probe_note: s.probe_note.slice(0, 200) } : {}),
     // P18: the README attempt and our one retry, kept apart; fixed_by only on a step that passed.
     ...(Array.isArray(s?.attempts) && s.attempts.length ? { attempts: s.attempts.slice(0, 2).map(cleanAttempt) } : {}),
     ...(s?.status === "passed" && typeof s?.fixed_by === "string" && s.fixed_by ? { fixed_by: s.fixed_by.slice(0, 200) } : {}),
@@ -359,6 +360,10 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
   if (p?.inferred && p.error !== SHIELD_REASON) return inferredVerdict(p, st);
   if (st === "no_quickstart") return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: null };
+  // P19: the probe saw something that is not this step's real page (unbuilt source, off-host redirect, stale port):
+  // grey, never started and never a README failure.
+  const pn = (p.steps ?? []).find((x: any) => typeof x?.probe_note === "string" && x.probe_note); // a run command's probe counts too
+  if (pn) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: `${pn.probe_note.slice(0, 200)}; startup not verified` };
   if (st === "passed" && repoKey(p) === EVIL_FIXTURE) {
     // Our security fixture: each step is an attack that exits 0 only when it was denied. Never "starts cold".
     const denied = (p.steps ?? []).map((x: any) => (String(x?.log_tail ?? "").match(/^DENIED:/gm) ?? []).length).reduce((a: number, b: number) => a + b, 0);
