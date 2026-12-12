@@ -45,13 +45,17 @@ export function sanitizeFile(f: any) {
   return { path, lines, sha256, bytes, anchor };
 }
 
+/** 6 README steps + up to 3 labelled ColdStart setup steps (runner/library.mjs). */
+export const MAX_FINAL_STEPS = 9;
+
 /** Final steps come from the untrusted execute job via the publisher: keep allowlisted, typed fields only. */
 export function sanitizeSteps(steps: any[]) {
-  return steps.slice(0, 6).map((s: any, i: number) => ({
+  return steps.slice(0, MAX_FINAL_STEPS).map((s: any, i: number) => ({
     index: i,
     title: str(s?.title, 200) ?? `Step ${i + 1}`,
     command: str(s?.command, 1000) ?? "",
     cwd: str(s?.cwd, 200) ?? ".",
+    ...(s?.setup === true ? { setup: true } : {}),
     kind: s?.kind === "server" ? "server" : s?.kind === "materialize" && sanitizeFile(s?.file) ? "materialize" : "command",
     ...(s?.kind === "materialize" && sanitizeFile(s?.file) ? { file: sanitizeFile(s.file) } : {}),
     ready_url: str(s?.ready_url, 200),
@@ -217,7 +221,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   }
   if (st === "passed") {
     // A written README file is setup, never the proof: only command and server steps decide the outcome.
-    const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed" && x?.kind !== "materialize");
+    const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed" && x?.kind !== "materialize" && !x?.setup);
     const srv = steps.find((x: any) => x.kind === "server");
     if (srv) {
       const url = srv.ready_url_hit || srv.ready_url || "the local URL";

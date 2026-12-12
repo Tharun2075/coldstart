@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { LOG_TAIL, log, progress, readJson, tail } from "./lib.mjs";
 import { checkContent } from "./materialize.mjs";
+import { APP_DIR } from "./library.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
 const plan = readJson(planPath, {});
@@ -66,9 +67,11 @@ sha256sum -- "$CS_PATH" | cut -c1-64`;
 async function writeFileAs(s, cwd) {
   const c = checkContent(s);
   if (c.error) return { code: 2, out: `refused: ${c.error}` };
-  if (!(cwd === WS || cwd.startsWith(WS + "/"))) return { code: 3, out: "refused: the current folder is outside the work folder" };
+  // The checkout, or the fresh project a ColdStart setup step made for a library's example (runner/library.mjs).
+  const root = [WS, APP_DIR].find((r) => cwd === r || cwd.startsWith(r + "/"));
+  if (!root) return { code: 3, out: "refused: the current folder is outside the work folder" };
   const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
-    `CS_DIR=${cwd}`, `CS_PATH=${s.path}`, `CS_WS=${WS}`, "/bin/bash", "-c", WRITE_SCRIPT], { stdio: ["pipe", "pipe", "pipe"] });
+    `CS_DIR=${cwd}`, `CS_PATH=${s.path}`, `CS_WS=${root}`, "/bin/bash", "-c", WRITE_SCRIPT], { stdio: ["pipe", "pipe", "pipe"] });
   let out = "";
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { out += d; });

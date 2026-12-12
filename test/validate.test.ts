@@ -1,7 +1,7 @@
 // Unit tests for callback hardening. Run: node --test test/
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanStepEvent, finalBindingError, sanitizeSteps } from "../src/validate.ts";
+import { cleanStepEvent, finalBindingError, MAX_FINAL_STEPS, sanitizeSteps } from "../src/validate.ts";
 
 test("progress step event: index must be an in-range integer", () => {
   assert.equal(cleanStepEvent({ index: 3, status: "passed" }, 3), "unknown step index");
@@ -41,5 +41,5 @@ test("final steps are sanitised", () => {
   assert.equal(s[0].exit_code, null);
   assert.equal(s[0].screenshot, null);
   assert.equal((s[0] as any).extra, undefined);
-  assert.equal(sanitizeSteps(new Array(10).fill({})).length, 6);
+  assert.equal(sanitizeSteps(new Array(12).fill({})).length, MAX_FINAL_STEPS);
 });

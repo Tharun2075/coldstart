@@ -9,6 +9,7 @@ import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
+import { applyCloneTarget, applyLibrarySetup } from "./library.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -327,10 +328,21 @@ async function main() {
       plan.extraction.attempts.push({ provider: "rule-based", outcome: v.steps.length ? "ok" : "no fenced commands" });
       plan.steps = v.steps; plan.rejected = v.rejected;
     }
-    plan.coverage = await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps);
+    // P6 runner rules (runner/library.mjs): README clone-target folder, library example in a fresh project.
+    const ct = applyCloneTarget(plan.steps, readme, m[1], m[2]);
+    const manifests = {};
+    for (const [k, f] of [["gomod", "go.mod"], ["pyproject", "pyproject.toml"]]) {
+      const mr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/contents/${f}?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
+      if (mr.ok) manifests[k] = (await mr.text()).slice(0, 20000);
+    }
+    const lib = applyLibrarySetup(ct.steps, manifests);
+    plan.steps = lib.steps;
+    plan.rejected.push(...ct.notes); // shown with the other skipped README commands
+    plan.runner_notes = [...ct.notes, ...lib.notes].slice(0, 6);
+    plan.coverage = await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps.filter((s) => !s.setup));
     log(`coverage: ${plan.coverage.verdict} ${plan.coverage.reasons.join(" | ").slice(0, 300)}`);
     plan.checks.quickstart = plan.steps.length > 0;
-    const cmds = plan.steps.map((s) => (s.kind === "materialize" ? "" : s.command)); // index-aligned with steps
+    const cmds = plan.steps.map((s) => (s.kind === "materialize" || s.setup ? "" : s.command)); // index-aligned with steps
     plan.create_hints = createHints(readme, cmds); // used for failure blame
     // README blame needs evidence: scan the FULL README here (trusted job, no code runs) for install
     // lines, "save this as" hints and where each step's command appears; publish quotes these lines.

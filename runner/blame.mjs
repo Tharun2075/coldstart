@@ -142,6 +142,8 @@ function decideBlameCore(step, ctx) {
   const log = String(step?.log_tail ?? step?.log ?? "");
   const cmd = String(step?.command ?? "");
   const repo = String(ctx.repoName ?? "").toLowerCase();
+  if (step?.setup)
+    return { blame: "environment", reason: "a ColdStart setup step (not from the README) failed: our runner's fault, not the README's" };
   if (step?.kind === "materialize")
     return { blame: "environment", reason: "our runner could not write the README's example file (see the step log)" };
   if (step?.status === "timed_out")

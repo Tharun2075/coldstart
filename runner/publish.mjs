@@ -44,6 +44,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
     }
     return {
       index: i, title: p.title, command: p.command, cwd: p.cwd, kind: p.kind, ready_url: p.ready_url ?? null,
+      ...(p.setup === true ? { setup: true } : {}),
       status,
       exit_code: Number.isInteger(r.exit_code) ? r.exit_code : null,
       duration_ms: Number.isInteger(r.duration_ms) ? r.duration_ms : null,
