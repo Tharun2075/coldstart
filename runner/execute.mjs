@@ -46,6 +46,10 @@ export function carriedVenv(out) {
   return /^\/home\/coldstart\/[^\0]+$/.test(d) && !d.split("/").includes("..") ? d : null;
 }
 /** SAFE_ENV with an active venv: VIRTUAL_ENV set and its bin first on PATH (what bin/activate does). */
+/** P12 (RUN1 cause "pip outside a venv"): a fresh laptop user's pip never writes into the shared Python install.
+ *  Each job starts inside its own venv that still sees the system packages; a README venv replaces it. */
+export const DEFAULT_VENV = `${HOME}/.cs-venv`;
+export const DEFAULT_VENV_CMD = `python3 -m venv --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export function envWithVenv(env, venv) {
   if (!venv) return env;
   return [...env.map((e) => (e.startsWith("PATH=") ? `PATH=${venv}/bin:${e.slice(5)}` : e)), `VIRTUAL_ENV=${venv}`];
@@ -263,6 +267,9 @@ async function main() {
   let failed = false;
   let cur = WS; // carried working directory, like one terminal session
   let venv = null; // carried Python venv, same idea
+  const dv = runAs(DEFAULT_VENV_CMD, WS, 120000);
+  if ((await dv.done).code === 0) venv = DEFAULT_VENV;
+  log("default venv:", venv || "none (python3 -m venv failed)");
   for (const s of steps) {
     if (failed) break;
     const remaining = JOB_BUDGET_MS - (Date.now() - started);
