@@ -31,7 +31,20 @@ export function carriedCwd(out, fallback) {
   const d = lines.length ? lines[lines.length - 1].slice(CWD_MARK.length).trim() : "";
   return /^\/(home\/coldstart|tmp)(\/[^\0]*)?$/.test(d) && !d.split("/").includes("..") ? d : fallback;
 }
-const stripMark = (out) => String(out).split("\n").filter((l) => !l.startsWith(CWD_MARK)).join("\n");
+const VENV_MARK = "__CS_VENV__=";
+/** A Python virtual environment a step activated ("source .venv/bin/activate") stays active for later steps,
+ *  like one terminal session; only inside our areas. Empty mark = none active. */
+export function carriedVenv(out) {
+  const lines = String(out).split("\n").filter((l) => l.startsWith(VENV_MARK));
+  const d = lines.length ? lines[lines.length - 1].slice(VENV_MARK.length).trim() : "";
+  return /^\/home\/coldstart\/[^\0]+$/.test(d) && !d.split("/").includes("..") ? d : null;
+}
+/** SAFE_ENV with an active venv: VIRTUAL_ENV set and its bin first on PATH (what bin/activate does). */
+export function envWithVenv(env, venv) {
+  if (!venv) return env;
+  return [...env.map((e) => (e.startsWith("PATH=") ? `PATH=${venv}/bin:${e.slice(5)}` : e)), `VIRTUAL_ENV=${venv}`];
+}
+const stripMark = (out) => String(out).split("\n").filter((l) => !l.startsWith(CWD_MARK) && !l.startsWith(VENV_MARK)).join("\n");
 
 /** A README block line that is only "cd X" stops the step when X is missing, as a reader would stop;
  *  otherwise the next lines ran in the wrong folder and could pass there (P6 hand-check, HackOdisha_3.O). */
@@ -42,10 +55,10 @@ export function guardCd(cmd) {
 }
 
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
-function runAs(cmd, cwd, timeoutMs, { background = false } = {}) {
-  const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
+function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
+  const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...envWithVenv(SAFE_ENV, venv),
     `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c",
-    `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n' "$PWD"; exit $__cs_rc`],
+    `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n${VENV_MARK}%s\\n' "$PWD" "\${VIRTUAL_ENV:-}"; exit $__cs_rc`],
     { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   const add = (d) => { out = tail(out + d.toString("utf8"), LOG_TAIL * 2); };
@@ -201,6 +214,7 @@ async function main() {
 
   let failed = false;
   let cur = WS; // carried working directory, like one terminal session
+  let venv = null; // carried Python venv, same idea
   for (const s of steps) {
     if (failed) break;
     const remaining = JOB_BUDGET_MS - (Date.now() - started);
@@ -219,7 +233,7 @@ async function main() {
       s.log_tail = tail(r.out);
       if (s.status !== "passed") failed = true;
     } else if (s.kind === "server") {
-      const run = runAs(guardCd(s.command), cwd, limit, { background: true });
+      const run = runAs(guardCd(s.command), cwd, limit, { background: true, venv });
       let exited = null;
       run.done.then((r) => { exited = r; });
       let urls = loopbackVariants(s.ready_url);
@@ -254,7 +268,7 @@ async function main() {
       const readyNote = readyAt === null ? "" : `[coldstart] the server log printed a ready line${logPort ? ` naming port ${logPort}` : ""}; probing ran up to ${READY_GRACE_MS / 1000} s more and ${ready ? "the page answered" : "no page answered"}\n`;
       s.log_tail = readyNote + tail(stripMark(run.output()));
     } else {
-      const run = runAs(guardCd(s.command), cwd, limit);
+      const run = runAs(guardCd(s.command), cwd, limit, { venv });
       const r = await run.done;
       killAll();
       s.duration_ms = Date.now() - t0;
@@ -262,6 +276,7 @@ async function main() {
       s.status = r.timedOut ? "timed_out" : r.code === 0 ? "passed" : "failed";
       s.log_tail = tail(stripMark(run.output()));
       cur = carriedCwd(run.output(), cur);
+      venv = carriedVenv(run.output());
       if (cur !== WS) s.ran_in = cur.replace(HOME, "~");
       if (s.status !== "passed") failed = true;
     }

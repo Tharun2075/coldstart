@@ -1,7 +1,9 @@
 // P6 runner rules: README clone-target folder, and a library's example run in a fresh project (runner/library.mjs).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyCloneTarget, applyLibrarySetup, cloneTargets, goModule, libraryKind, pyName, APP_DIR, WS_DIR, readmeProbe } from "../runner/library.mjs";
+import { applyCloneTarget, applyLibrarySetup, cloneTargets, goModule, libraryKind, pyName, APP_DIR, WS_DIR, readmeProbe, readmeInstall, readmeInstallLines } from "../runner/library.mjs";
+import { readFileSync } from "node:fs";
+import { carriedVenv, envWithVenv } from "../runner/execute.mjs";
 import { decideBlame } from "../runner/blame.mjs";
 import { freshDirProblem } from "../runner/coverage.mjs";
 import { sanitizeSteps, verdictOf } from "../src/validate.ts";
@@ -111,4 +113,35 @@ test("probe: the README's own local page is probed instead of '/'; none or sever
   assert.equal(readmeProbe([srv], "see http://localhost:8080/a and http://localhost:8080/b").steps[0].ready_url, srv.ready_url);
   assert.equal(readmeProbe([srv], "visit http://localhost:8080/").steps[0].ready_url, srv.ready_url);
   assert.equal(readmeProbe([srv], "visit http://localhost:8080/x;rm").steps[0].ready_url, "http://127.0.0.1:8080/x");
+});
+
+// P8 fault 2, batch row vbwg298grdti (anish-chandrasekar/hackodisha2): the extractor took the "Development" block and
+// dropped the README's pip install line, so backend.generate failed with ModuleNotFoundError reportlab.
+test("install: a README pip install line dropped by the extractor goes back before the first Python step", () => {
+  const readme = readFileSync(new URL("./fixtures/readme-pip-missed.md", import.meta.url), "utf8");
+  assert.deepEqual(readmeInstallLines(readme), ["python3 -m venv .venv", "source .venv/bin/activate", "python -m pip install -r requirements.txt"]);
+  const plan = [cmd("npm ci"), cmd("npm run lint"), cmd("npm run check"), cmd("npm run build"), cmd("python3 -m backend.generate"),
+    { ...cmd("python3 -m backend.preview", "server") }];
+  const r = readmeInstall(plan, readme);
+  assert.equal(r.steps.length, 7);
+  assert.equal(r.steps[4].command, "python3 -m venv .venv\nsource .venv/bin/activate\npython -m pip install -r requirements.txt");
+  assert.ok(!r.steps[4].setup); // README text, so it counts as a README step
+  for (const l of r.steps[4].command.split("\n")) assert.ok(readme.includes(l), `verbatim: ${l}`);
+  assert.equal(r.steps[5].command, "python3 -m backend.generate");
+  assert.equal(r.notes.length, 1);
+  // already installed, or no Python run, or no README install line: unchanged
+  assert.equal(readmeInstall([cmd("pip install -r requirements.txt"), cmd("python app.py")], readme).steps.length, 2);
+  assert.equal(readmeInstall([cmd("npm ci"), cmd("npm start")], readme).steps.length, 2);
+  assert.equal(readmeInstall(plan, "```\npython3 -m backend.generate\n```").steps.length, 6);
+  assert.deepEqual(readmeInstallLines("```bash\n$ uv sync\nuv run app\n```"), ["uv sync"]);
+  assert.equal(readmeInstallLines("```\npip install flask\n```"), null); // one package is not the project's install
+});
+test("install: an activated venv carries to later steps like one terminal; only under /home/coldstart", () => {
+  assert.equal(carriedVenv("x\n__CS_VENV__=/home/coldstart/ws/.venv\n"), "/home/coldstart/ws/.venv");
+  assert.equal(carriedVenv("__CS_VENV__=\n"), null);
+  assert.equal(carriedVenv("__CS_VENV__=/etc/x\n"), null);
+  assert.equal(carriedVenv("__CS_VENV__=/home/coldstart/../etc\n"), null);
+  assert.deepEqual(envWithVenv(["HOME=/h", "PATH=/usr/bin"], "/home/coldstart/ws/.venv"),
+    ["HOME=/h", "PATH=/home/coldstart/ws/.venv/bin:/usr/bin", "VIRTUAL_ENV=/home/coldstart/ws/.venv"]);
+  assert.deepEqual(envWithVenv(["PATH=/usr/bin"], null), ["PATH=/usr/bin"]);
 });

@@ -9,7 +9,7 @@ import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
-import { applyCloneTarget, applyLibrarySetup, readmeProbe } from "./library.mjs";
+import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -337,9 +337,10 @@ async function main() {
     }
     const lib = applyLibrarySetup(ct.steps, manifests);
     const pr = readmeProbe(lib.steps, readme);
-    plan.steps = pr.steps;
+    const ri = readmeInstall(pr.steps, readme);
+    plan.steps = ri.steps;
     plan.rejected.push(...ct.notes); // shown with the other skipped README commands
-    plan.runner_notes = [...ct.notes, ...lib.notes, ...pr.notes].slice(0, 6);
+    plan.runner_notes = [...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].slice(0, 6);
     plan.coverage = await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps.filter((s) => !s.setup));
     log(`coverage: ${plan.coverage.verdict} ${plan.coverage.reasons.join(" | ").slice(0, 300)}`);
     plan.checks.quickstart = plan.steps.length > 0;

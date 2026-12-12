@@ -119,3 +119,38 @@ export function readmeProbe(steps, readme) {
   });
   return { steps: out, notes };
 }
+
+/** 4. readmeInstall (P8): the plan runs Python (python -m app, uvicorn, manage.py) but no step installs the project's
+ *  Python dependencies, while the README has that install line (pip install -r / -e . / ., uv sync, poetry install).
+ *  The extractor picked another block and dropped it (batch row vbwg298grdti: ModuleNotFoundError reportlab).
+ *  The README's own lines go back in verbatim, with the venv lines right above them in the same block, before the
+ *  first Python step. A README install line is never dropped this way; it is README text, not a setup step. */
+const RUNS_PY = /(?:^|[\n;&|]\s*)(?:python3?|py)\s+(?:-m\s+(?!venv\b|pip\b)[\w.]+|[\w./-]+\.py\b)|\b(?:uvicorn|gunicorn|flask\s+run|streamlit\s+run|pytest)\b|\bmanage\.py\b/;
+const INSTALLS_PY = /\bpip3?\s+install\b|\buv\s+(?:sync|pip\s+install)\b|\bpoetry\s+install\b|\bpipenv\s+(?:install|sync)\b|\bconda\s+(?:env\s+create|install)\b/;
+const PROJECT_INSTALL = /^(?:(?:python3?|py)\s+-m\s+)?pip3?\s+install\s+(?:--user\s+)?(?:-r\s+\S+|-e\s+\.(?:\[[\w,-]+\])?|\.(?:\[[\w,-]+\])?)(?:\s|$)|^(?:uv\s+sync|poetry\s+install|pipenv\s+(?:install|sync))(?:\s|$)/;
+const VENV_LINE = /^(?:python3?\s+-m\s+venv\s+[\w./-]+|(?:source|\.)\s+[\w./-]+\/bin\/activate)\s*$/;
+
+/** The README's whole-project Python install, with the venv lines just above it in the same fenced block. */
+export function readmeInstallLines(readme) {
+  const blocks = [...String(readme).matchAll(/^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm)].map((b) => b[2]);
+  for (const b of blocks) {
+    const lines = b.split("\n").map((l) => l.trim().replace(/^\$\s+/, ""));
+    const i = lines.findIndex((l) => PROJECT_INSTALL.test(l));
+    if (i < 0) continue;
+    let j = i;
+    while (j > 0 && VENV_LINE.test(lines[j - 1])) j--;
+    return lines.slice(j, i + 1);
+  }
+  return null;
+}
+
+export function readmeInstall(steps, readme) {
+  const first = steps.findIndex((s) => s.kind !== "materialize" && RUNS_PY.test(String(s.command)));
+  if (first < 0 || steps.slice(0, first + 1).some((s) => INSTALLS_PY.test(String(s.command)))) return { steps, notes: [] };
+  const lines = readmeInstallLines(readme);
+  if (!lines) return { steps, notes: [] };
+  const step = { title: "Install the Python dependencies (the README's own install lines)", command: lines.join("\n"),
+    cwd: steps[first].cwd ?? ".", kind: "command", ready_url: null, timeout_seconds: 300, capture_screenshot: false };
+  const out = [...steps.slice(0, first), step, ...steps.slice(first)];
+  return { steps: out, notes: [`the plan ran Python without the README's install line '${lines[lines.length - 1]}'; that README block ran first`] };
+}
