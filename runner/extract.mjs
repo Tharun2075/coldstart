@@ -14,6 +14,7 @@ import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } 
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
 import { detectStandard, inferredNote } from "./infer.mjs";
+import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin } from "./adapt.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -245,7 +246,7 @@ export function reusablePlan(e) {
   return e;
 }
 
-export const PLAN_RULES = "p12-std"; // bump when a plan post-processing rule changes what a cached plan means
+export const PLAN_RULES = "p13-adapt"; // bump when a plan post-processing rule changes what a cached plan means
 export const stepsHash = (steps) => createHash("sha256").update(JSON.stringify((steps ?? []).map((s) => [s.kind, s.command, s.cwd]))).digest("hex");
 
 /** Every folder of the repo at this commit (git tree API), or null when unknown (then cd folding is skipped). */
@@ -405,6 +406,39 @@ async function main() {
     const pr = readmeProbe(lib.steps, readme);
     const ri = readmeInstall(pr.steps, readme);
     plan.steps = ri.steps;
+    // P13 (runner/adapt.mjs): fixed adaptations to the runner; each one is said on the card.
+    const raw = async (path) => {
+      const fr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/contents/${path}?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
+      return fr.ok ? (await fr.text()).slice(0, 50000) : null;
+    };
+    const adaptNotes = [];
+    const ii = implicitInstall(plan.steps, dirs?.files);
+    plan.steps = ii.steps; adaptNotes.push(...ii.notes);
+    const ms = plan.shield_block ? null : missingServerStep(plan.steps, readme, (c) => SERVER_RE.test(c), plan.secrets_needed, (c) => guessPort(readme, c));
+    if (ms) {
+      const v = validateSteps([ms.step]).steps;
+      if (v.length) { plan.steps = [...plan.steps, v[0]]; plan.service_env = [...plan.service_env, ...ms.env]; adaptNotes.push(ms.note); }
+    }
+    // Commands written inline in prose ("- run `setup.bat` from the repo directory"); simple .bat files become shell.
+    if (!plan.steps.length && !plan.shield_block) {
+      const prose = [];
+      for (const c of inlineProseCommands(readme)) {
+        const bat = /^(?:\.\/)?([\w.-]+\.(?:bat|cmd))$/i.exec(c);
+        if (bat) {
+          const lines = dirs?.files && !dirs.files.has(bat[1]) ? null : batToShell(await raw(bat[1]));
+          if (!lines) continue;
+          for (const l of lines) prose.push(l);
+          adaptNotes.push(`translated '${bat[1]}' (Windows) to shell lines`);
+        } else prose.push(c);
+      }
+      const v = validateSteps(prose.map((c) => SERVER_RE.test(c)
+        ? { title: c, command: c, cwd: ".", kind: "server", ready_url: `http://127.0.0.1:${guessPort(readme, c)}/` }
+        : { title: c, command: c, cwd: "." })).steps;
+      if (v.length) { plan.steps = v; adaptNotes.unshift("read commands written inline in the README's text"); }
+    }
+    const pin = pythonPin({ pythonVersion: dirs?.files?.has(".python-version") ? await raw(".python-version") : null,
+      runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme });
+    if (pin) plan.python_pin = pin;
     // P12: the README gives no run steps: try the standard way from the project's own files (runner/infer.mjs).
     // These steps are never README steps: the card says so, and a failure never blames the README.
     if (!plan.steps.length && !plan.shield_block && dirs?.files) {
@@ -419,7 +453,8 @@ async function main() {
       }
     }
     plan.rejected.push(...ct.notes); // shown with the other skipped README commands
-    plan.runner_notes = [serviceNote(plan.services, readme), ...(plan.cd_notes ?? []), ...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].filter(Boolean).slice(0, 6);
+    plan.runner_notes = [serviceNote(plan.services, readme), ...(plan.cd_notes ?? []), ...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].filter(Boolean);
+    plan.runner_notes = [...adaptNotes, ...plan.runner_notes].slice(0, 6);
     const covHash = stepsHash(plan.steps);
     plan.coverage = plan.inferred ? { verdict: "abstain", reasons: ["no README steps: the plan comes from the project's standard files"] }
       : saved?.coverage && saved.coverage_steps_hash === covHash ? saved.coverage
