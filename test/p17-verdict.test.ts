@@ -54,3 +54,10 @@ test("an appended start step that fails is grey, never red", () => {
     first_failure: { index: 1, blame: "readme", reason: "npm run dev exited 1" } });
   assert.equal(v.outcome, "not_verified");
 });
+
+test("Docker unreachable on our runner is inconclusive_runner even when coverage said incomplete", () => {
+  const v = verdictOf({ status: "failed", repo, coverage: { verdict: "incomplete", reasons: ["needs a key"] }, steps: [{ index: 0, status: "failed" }],
+    first_failure: { index: 0, command: "make dev", blame: "environment", reason: "our runner could not give the step a Docker daemon (none is given to repository code)" } });
+  assert.equal(v.outcome, "inconclusive_runner");
+  assert.match(String(v.reason), /Docker/);
+});
