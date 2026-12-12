@@ -102,7 +102,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null, container =
     blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null,
     ...absentCdBlame(ff, plan?.absent_cd),
     // P12: a step we inferred from the project's files is never a README step: no README or tool blame.
-    ...(plan?.inferred ? { blame: null, evidence: [], reason: `standard start failed at: ${String(ff.command).split("\n").pop().slice(0, 160)}` } : {}) } : null;
+    ...(plan?.inferred || ff.inferred ? { blame: null, evidence: [], reason: `standard start failed at: ${String(ff.command).split("\n").pop().slice(0, 160)}` } : {}) } : null;
   const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;
   const body = {

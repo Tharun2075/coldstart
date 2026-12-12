@@ -81,18 +81,23 @@ const firstLine = (cmd) => String(cmd).split("\n")[0].trim();
  *  next command after a `git clone` line (READMEs write `cd my-project` for "go into what you cloned"). */
 export function cloneAliases(md) {
   const out = new Set();
-  let afterClone = false;
+  let afterClone = false, seenCmd = false, prev = "";
   for (const raw of String(md ?? "").split("\n")) {
     const t = raw.trim().replace(/^\$\s+/, "").replace(/^(?:\d+[.)]\s+|[-*+]\s+)/, "").replace(/^`+|`+$/g, "").trim();
     if (!t || /^(```|~~~)/.test(t)) continue;
+    if (!COMMAND_LINE.test(t) && !/^cd\s/.test(t) && !/^(?:https?:|git@)/.test(t)) prev = t;
     const clone = /^git\s+clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?\s*$/.exec(t);
-    if (clone) { if (clone[2]) out.add(clone[2]); afterClone = true; continue; }
+    if (clone) { if (clone[2]) out.add(clone[2]); afterClone = true; seenCmd = true; continue; }
+    // P17: a clone block holding only the repo URL (no `git clone`) is still the clone step.
+    if (/^(?:https?:\/\/|git@)(?:github\.com|gitlab\.com|bitbucket\.org)[/:][\w.-]+\/[\w.-]+?(?:\.git)?\/?$/.test(t)) { afterClone = true; continue; }
     const create = /^(?:npx\s+(?:--yes\s+)?create-[\w-]+(?:@\S+)?|npm\s+(?:create|init)\s+[\w@/.-]+|yarn\s+create\s+[\w@/.-]+|pnpm\s+create\s+[\w@/.-]+)\s+([\w.-]+)/.exec(t);
     if (create && !create[1].startsWith("-")) { out.add(create[1]); continue; }
     if (!COMMAND_LINE.test(t) && !/^cd\s/.test(t)) continue; // prose between the clone and the next command
     const cd = /^cd\s+([\w.-]+)\s*(?:&&.*)?$/.exec(t);
-    if (afterClone && cd && cd[1] !== "." && cd[1] !== "..") out.add(cd[1]);
-    afterClone = false;
+    // P17: the README's first command is `cd X` under a "navigate to the project directory" line: X is the clone folder.
+    const navigate = !seenCmd && cd && /\b(?:clone|cloned|project (?:directory|folder)|repo(?:sitory)? (?:directory|folder)|navigate)\b/i.test(prev);
+    if ((afterClone || navigate) && cd && cd[1] !== "." && cd[1] !== "..") out.add(cd[1]);
+    afterClone = false; seenCmd = true;
   }
   return [...out];
 }

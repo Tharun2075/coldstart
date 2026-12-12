@@ -271,6 +271,8 @@ function inferredVerdict(p: any, st: string): { outcome: Outcome; started_cold: 
   const note = inferredNote(str(p.inferred?.from, 200) ?? "the project's files");
   const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed" && x?.kind !== "materialize" && !x?.setup);
   const srv = st === "passed" ? steps.find((x: any) => x.kind === "server") : null;
+  const ce = srv ? compileErrors(p) : null;
+  if (ce) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: ce };
   if (srv && Number.isInteger(srv.http_status) && srv.http_status < 400)
     return { outcome: "started_inferred", started_cold: "not_applicable", reason: note, proof: { kind: "server",
       text: `server answered HTTP ${srv.http_status} at ${srv.ready_url_hit || srv.ready_url || "the local URL"}`, label: INFERRED_LABEL } };
@@ -279,6 +281,21 @@ function inferredVerdict(p: any, st: string): { outcome: Outcome; started_cold: 
     : st === "passed" ? "no server answered" : str(p.first_failure?.reason, 200) ?? (p.error ? String(p.error).slice(0, 200) : "the run did not finish"));
   return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: `no_quickstart: standard start also failed (${why})` };
 }
+
+/** P17: a dev server can answer HTTP 200 while its bundler reports compile errors (webpack "compiled with 63 errors").
+ *  That page is an error overlay, not the app: the card is grey with the count, never green. */
+export function compileErrors(p: any): string | null {
+  for (const x of p?.steps ?? []) {
+    const t = String(x?.log_tail ?? "");
+    const m = /compiled with (\d+) errors?/i.exec(t);
+    if (m && Number(m[1]) > 0) return `the dev server answered but the build reported ${m[1]} compile error${m[1] === "1" ? "" : "s"}; startup not verified`;
+    if (/Failed to compile/.test(t)) return "the dev server answered but the build said \"Failed to compile\"; startup not verified";
+  }
+  return null;
+}
+
+/** P17: the README installs but never starts; ColdStart appended the standard start step (step.inferred). */
+export const APPENDED_START_NOTE = "README installs but never starts the app; ColdStart added the standard start step";
 
 export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any; secrets_needed?: unknown; services?: unknown; inferred?: any }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
@@ -302,6 +319,10 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
         reason: "legacy result, startup not verified: this run is older than ColdStart's HTTP status record" };
       if (srv.http_status >= 400) return { outcome: "not_verified", started_cold: "unknown", proof: null,
         reason: `the server answered HTTP ${srv.http_status} at ${url}, so the page did not load; startup not verified` };
+      const ce = compileErrors(p);
+      if (ce) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: ce };
+      if (srv.inferred) return { outcome: "started_inferred", started_cold: "not_applicable", reason: APPENDED_START_NOTE,
+        proof: { kind: "server", text: `server answered HTTP ${srv.http_status} at ${url}`, label: INFERRED_LABEL } };
       return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "server", text: `server answered HTTP ${srv.http_status} at ${url}` } };
     }
     const kinds = steps.map((x: any) => commandKind(x.command ?? ""));
@@ -324,7 +345,13 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   const b = st === "failed" ? blameOf(p.first_failure) : null;
   // P11: a README `cd X` into a folder absent from the repo tree at this commit is proven from the tree itself,
   // whatever coverage said: red with the README line quoted.
-  if (st === "failed" && absentCdProof(p))
+  // P17: a step ColdStart added (inferred start) failing is our guess failing, never the README's fault.
+  if (st === "failed" && Number.isInteger(p.first_failure?.index) && (p.steps ?? []).some((x: any) => x?.inferred && x?.index === p.first_failure.index))
+    return { outcome: "not_verified", started_cold: "unknown", proof: null,
+      reason: `${APPENDED_START_NOTE}, and that added step failed: ${str(p.first_failure?.reason, 200) || "no detail"}` };
+  // P17: Prune unavailable (coverage skipped) means nobody checked the plan against the README: no red from a cd line.
+  const unchecked = p.coverage?.verdict === "skipped" && !README_VERDICT_REPOS.has(repoKey(p));
+  if (st === "failed" && absentCdProof(p) && !unchecked)
     return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
   // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
   // On any failed run an incomplete coverage result is grey not_verified (it never touches a passing run).
@@ -335,7 +362,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
     return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: coverageGreyReason(why, p.secrets_needed, p.services) };
   }
   if (b === "readme") {
-    if (readmeVerdictAllowed(repoKey(p)) || thirdPartyRedProof(p))
+    if (readmeVerdictAllowed(repoKey(p)) || (thirdPartyRedProof(p) && !unchecked))
       return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
     return { outcome: "not_verified", started_cold: "unknown", proof: null,
       reason: `README problem suspected, not verified: ${str(p.first_failure?.reason, 200) || "a README command failed"}` };
@@ -343,7 +370,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   if (b === "prerequisite") {
     // Same gate as README blame, unless a README prerequisite line is quoted as evidence.
     const quoted = Array.isArray(p.first_failure?.evidence) && p.first_failure.evidence.some((l: any) => typeof l?.text === "string" && l.text);
-    if (quoted || readmeVerdictAllowed(repoKey(p))) return { outcome: "needs_tool", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+    if ((quoted && !unchecked) || readmeVerdictAllowed(repoKey(p))) return { outcome: "needs_tool", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
     return { outcome: "not_verified", started_cold: "unknown", proof: null,
       reason: `missing tool suspected, not verified: ${str(p.first_failure?.reason, 200) || "a README command was not found"}` };
   }
