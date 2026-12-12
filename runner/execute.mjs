@@ -291,6 +291,9 @@ async function main() {
   result.adaptations = [];
   const note = (n) => { if (n && !result.adaptations.includes(n)) result.adaptations.push(n); };
   const pin = /^3\.(?:8|9|10|11)$/.test(plan.python_pin?.version ?? "") ? plan.python_pin : null;
+  // P17 fix 3: the workflow put the repo's Node first on the PATH (a toolcache node dir in CS_TOOL_DIRS).
+  const nodeDir = TOOL_DIRS.find((d) => /\/node\/(\d+)\.[\d.]+\/x64\/bin$/.test(d));
+  if (nodeDir && plan.node_pin) note(`used Node ${/\/node\/(\d+)\./.exec(nodeDir)[1]} from ${plan.node_pin.from}`);
   let pyProbed = false; // P14 fix 2: the repo's own Python pin wins; the wheel probe runs at most once
   if (pin) {
     pyProbed = true;

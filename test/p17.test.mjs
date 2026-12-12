@@ -1,7 +1,7 @@
 // P17: runner fixes from the fresh-30 holdout, on synthetic commands, logs and trees only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adaptCommand, missingServerStep, readmeServerLine, retryFor, windowsLine } from "../runner/adapt.mjs";
+import { adaptCommand, missingServerStep, nodePin, readmeServerLine, retryFor, windowsLine } from "../runner/adapt.mjs";
 import { detectStandard, startScript } from "../runner/infer.mjs";
 import { installOnly } from "../runner/extract.mjs";
 import { cloneAliases } from "../runner/cdfold.mjs";
@@ -78,4 +78,14 @@ test("the standard start for an install-only node repo is a server step", async 
 test("a cd after a bare repo URL and 'Navigate to the project directory' is the clone folder", () => {
   const md = "git clone https://github.com/a/WeatherDashBoard\n\nNavigate to the project directory\n\ncd weather-dashboard\n";
   assert.ok(cloneAliases(md).includes("weather-dashboard"));
+});
+
+test("P17 fix 3: nodePin reads .nvmrc, .node-version and engines into one supported major", () => {
+  assert.deepEqual(nodePin({ engines: "^18 || ^16 || ^14.19" })?.version, "18");
+  assert.equal(nodePin({ nvmrc: "v16.13.0" })?.version, "16");
+  assert.equal(nodePin({ nodeVersion: "16.x" })?.version, "16");
+  assert.equal(nodePin({ engines: ">=14 <19" })?.version, "18");
+  assert.equal(nodePin({ engines: ">=16" }), null);
+  assert.equal(nodePin({ nvmrc: "lts/*" }), null);
+  assert.equal(nodePin({ engines: "^12" }), null);
 });

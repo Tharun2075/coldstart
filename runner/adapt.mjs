@@ -96,6 +96,25 @@ export function pythonPin({ pythonVersion, runtime, readme, requiresPython } = {
     ?? pick(/\bpython\s*(?:version\s*)?(3\.\d+)(?![\d.+])(?!\s*(?:\+|or\s+(?:higher|later|above|newer)))/i.exec(String(readme ?? ""))?.[1], "README");
 }
 
+/** P17 fix 3: the Node major the repo asks for (.nvmrc, .node-version, package.json engines.node), 14..22 only, or
+ *  null. An open-ended ">=X" needs no pin (the runner's Node is newer); a range takes its newest allowed major. */
+export function nodePin({ nvmrc, nodeVersion, engines } = {}) {
+  const exact = (v, from) => {
+    const m = /^v?(\d+)(?:\.[\dx*]+){0,2}$/.exec(String(v ?? "").trim());
+    return m && +m[1] >= 14 && +m[1] <= 22 ? { version: m[1], from } : null;
+  };
+  const range = (spec) => {
+    const t = String(spec ?? "").trim();
+    if (!t || (/>=?\s*\d/.test(t) && !/<|\|\||\^|~/.test(t))) return null;
+    const majors = [...t.matchAll(/(?:^|[\s|^~=<>v])(\d+)(?=[.\sx*|]|$)/g)].map((m) => +m[1]).filter((n) => n >= 14 && n <= 22);
+    const lt = /<\s*(\d+)/.exec(t);
+    const top = lt ? (/<=/.test(t) ? +lt[1] : +lt[1] - 1) : null;
+    const ok = top === null ? majors : [...majors, top].filter((n) => n <= top && n >= 14 && n <= 22);
+    return ok.length ? { version: String(Math.max(...ok)), from: "package.json engines" } : null;
+  };
+  return exact(nvmrc, ".nvmrc") ?? exact(nodeVersion, ".node-version") ?? range(engines);
+}
+
 /** The `requires-python` value from a pyproject.toml text ([project] table or Poetry's `python = "..."`), or null. */
 export function requiresPythonOf(pyproject) {
   const t = String(pyproject ?? "");

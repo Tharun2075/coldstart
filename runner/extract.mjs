@@ -15,7 +15,7 @@ import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } 
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 import { COMMAND_LINE, foldCd, hasCommandLines, uniqueFileCd } from "./cdfold.mjs";
 import { detectStandard, inferredNote } from "./infer.mjs";
-import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin, readmeServerLine, requiresPythonOf } from "./adapt.mjs";
+import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, nodePin, pythonPin, readmeServerLine, requiresPythonOf } from "./adapt.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -471,6 +471,13 @@ async function main() {
       runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme,
       requiresPython: dirs?.files?.has("pyproject.toml") ? requiresPythonOf(await raw("pyproject.toml")) : null });
     if (pin) plan.python_pin = pin;
+    if (dirs?.files?.has("package.json") || dirs?.files?.has(".nvmrc") || dirs?.files?.has(".node-version")) {
+      let engines = null;
+      try { engines = dirs.files.has("package.json") ? JSON.parse(await raw("package.json") ?? "{}")?.engines?.node ?? null : null; } catch { /* not JSON */ }
+      const np = nodePin({ nvmrc: dirs.files.has(".nvmrc") ? await raw(".nvmrc") : null,
+        nodeVersion: dirs.files.has(".node-version") ? await raw(".node-version") : null, engines });
+      if (np) plan.node_pin = np;
+    }
     // P12: the README gives no run steps: try the standard way from the project's own files (runner/infer.mjs).
     // These steps are never README steps: the card says so, and a failure never blames the README.
     if (!plan.steps.length && !plan.shield_block && dirs?.files) {

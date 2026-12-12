@@ -47,6 +47,7 @@ jobs:
       services: ${{ steps.plan.outputs.services }}
       plan_sha256: ${{ steps.pin.outputs.plan_sha256 }}
       container: ${{ steps.pin.outputs.container }}
+      node_pin: ${{ steps.pin.outputs.node_pin }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +73,8 @@ jobs:
         # change. container=yes mirrors runner/container.mjs useContainer(): no README steps, no shield block.
         run: |
           echo "plan_sha256=$(sha256sum plan.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # P17: the Node major the repo asks for (runner/adapt.mjs nodePin), digits only.
+          echo "node_pin=$(jq -r '.node_pin.version // "" | select(test("^(1[4-9]|2[0-2])$")) // ""' plan.json)" >> "$GITHUB_OUTPUT"
           echo "container=$(jq -r 'if .shield_block then "no" elif (.error != null and .error != "no README found at this commit") then "no" elif (((.steps // []) | length) == 0 or .inferred) then "yes" else "no" end' plan.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
@@ -166,11 +169,28 @@ jobs:
           done
           sudo chown -R root:root /opt/cs-shot /usr/local/bin
           ls -l /opt/google/chrome/chrome-sandbox
+      # P17 fix 3: the repo's own Node major (.nvmrc / .node-version / engines), put first on the target's PATH.
+      # The runner scripts keep the Node they were started with (CS_NODE).
+      - name: Remember the runner's Node
+        run: echo "CS_NODE=$(command -v node)" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@v4
+        if: needs.extract.outputs.node_pin != ''
+        with:
+          node-version: ${{ needs.extract.outputs.node_pin }}
+      - name: Put the repo's Node on the target PATH
+        if: needs.extract.outputs.node_pin != ''
+        run: |
+          NODEDIR="$(dirname "$(command -v node)")"
+          sudo chown -R root:root "$(dirname "$NODEDIR")" && sudo chmod -R a+rX,go-w "$(dirname "$NODEDIR")"
+          (cd "$NODEDIR" && sudo ./corepack enable --install-directory "$NODEDIR" 2>/dev/null) || true
+          echo "CS_TOOL_DIRS=$NODEDIR:$CS_TOOL_DIRS" >> "$GITHUB_ENV"
+          echo "pinned node: $("$NODEDIR/node" --version)"
       - name: Run README steps on the clean runner
         # No secrets in this job. The runner process only gets the OIDC request
         # variables (for progress callbacks); target commands run as `coldstart`
         # with a cleared environment and cannot read them.
-        run: node bundle/runner/execute.mjs plan/plan.json "$RUNNER_TEMP/cs-result/result.json"
+        run: |
+          "${CS_NODE:-node}" bundle/runner/execute.mjs plan/plan.json "$RUNNER_TEMP/cs-result/result.json"
       - name: Kill leftover target processes
         if: always()
         run: sudo pkill -KILL -u coldstart || true
