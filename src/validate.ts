@@ -268,6 +268,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   }
   const why = b === "environment" ? str(p.first_failure?.reason, 300)
     : st === "failed" ? "our runner could not decide who is at fault (no recorded blame)"
+    : /^our runner: /.test(String(p.error ?? "")) ? String(p.error).slice(0, 200) // already says it is our side
     : `our runner could not finish the run${p.error ? `: ${String(p.error).slice(0, 200)}` : ""}`;
   return { outcome: "inconclusive_runner", started_cold: "unknown", proof: null, reason: why };
 }

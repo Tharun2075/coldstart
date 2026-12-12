@@ -123,12 +123,17 @@ async function ipHash(env: Env, req: Request) {
 
 const RATE_MSG = (left: number) => `You have started many runs this hour${left ? ` (${left} left)` : ""}. Please wait and try again.`;
 
+export const DISPATCH_THREW = "our runner: could not start the run";
+
 /** Dispatch waiting jobs while fewer than MAX_ACTIVE_JOBS hold a runner. Safe to call often. */
 async function pump(env: Env) {
   const claimed = await store(env).claimWaiting(Number(env.MAX_ACTIVE_JOBS), Number(env.MAX_DISPATCH_PER_HOUR || 60));
   await Promise.all(claimed.map(async (p) => {
     await kvPut(env, p);
-    const d = await dispatch(env, p.job_id, p.repo.url, `${p.window.start}..${p.window.end}`);
+    // A thrown dispatch (network error, bad JSON) fails only this job, saved like any other failure,
+    // so it never sits claimed until expiry and the other claimed jobs still go out.
+    const d = await dispatch(env, p.job_id, p.repo.url, `${p.window.start}..${p.window.end}`)
+      .catch((e) => { console.error("dispatch threw", p.job_id, String(e)); return { ok: false as const, status: 502, error: DISPATCH_THREW }; });
     if (!d.ok) { const f = await store(env).failJob(p.job_id, d.error); if (f) await kvPut(env, f); }
     else if (d.run_id) await store(env).setRun(p.job_id, d.run_id, d.run_url!);
   }));
@@ -453,27 +458,27 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
     const url = new URL(req.url);
     const p = url.pathname;
     try {
-      if (p === "/api/health" && req.method === "GET") return health(env);
-      if (p === "/api/jobs" && req.method === "POST") return createJob(req, env, url.origin, ctx);
-      if (p === "/api/batches" && req.method === "POST") return createBatch(req, env, url.origin);
-      if (p === "/api/throughput" && req.method === "GET") return throughput(env);
-      if (p === "/api/gallery" && req.method === "GET") return getGallery(env, url);
-      if (p === "/api/admin/gallery" && req.method === "POST") return buildGallery(req, env);
+      if (p === "/api/health" && req.method === "GET") return await health(env);
+      if (p === "/api/jobs" && req.method === "POST") return await createJob(req, env, url.origin, ctx);
+      if (p === "/api/batches" && req.method === "POST") return await createBatch(req, env, url.origin);
+      if (p === "/api/throughput" && req.method === "GET") return await throughput(env);
+      if (p === "/api/gallery" && req.method === "GET") return await getGallery(env, url);
+      if (p === "/api/admin/gallery" && req.method === "POST") return await buildGallery(req, env);
       let m = /^\/api\/jobs\/([a-z0-9-]{4,40})$/.exec(p);
-      if (m && req.method === "GET") return getJob(env, m[1], ctx);
+      if (m && req.method === "GET") return await getJob(env, m[1], ctx);
       m = /^\/api\/batches\/(b[a-z0-9]{4,40})$/.exec(p);
-      if (m && req.method === "GET") return getBatch(env, m[1], ctx);
-      if (/^\/b\/b[a-z0-9]{4,40}\/?$/.test(p) || p === "/batch" || p === "/batch/") return env.ASSETS.fetch(new URL("/batch", url));
+      if (m && req.method === "GET") return await getBatch(env, m[1], ctx);
+      if (/^\/b\/b[a-z0-9]{4,40}\/?$/.test(p) || p === "/batch" || p === "/batch/") return await env.ASSETS.fetch(new URL("/batch", url));
       m = /^\/api\/cards\/([a-z0-9-]{4,40})\/fueler\.json$/.exec(p);
-      if (m && req.method === "GET") return getFueler(env, m[1], url.origin);
+      if (m && req.method === "GET") return await getFueler(env, m[1], url.origin);
       m = /^\/api\/cards\/([a-z0-9-]{4,40})$/.exec(p);
-      if (m && req.method === "GET") return getCard(env, m[1]);
+      if (m && req.method === "GET") return await getCard(env, m[1]);
       m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/(progress|final)$/.exec(p);
-      if (m && req.method === "POST") return m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1], ctx);
-      if (/^\/(c|run)\/[a-z0-9-]{4,40}\/?$/.test(p)) return env.ASSETS.fetch(new URL("/card", url));
-      if (p === "/prune" || p === "/prune/") return env.ASSETS.fetch(new URL("/prune", url)); // Prune benchmark proof page
+      if (m && req.method === "POST") return await (m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1], ctx));
+      if (/^\/(c|run)\/[a-z0-9-]{4,40}\/?$/.test(p)) return await env.ASSETS.fetch(new URL("/card", url));
+      if (p === "/prune" || p === "/prune/") return await env.ASSETS.fetch(new URL("/prune", url)); // Prune benchmark proof page
       if (p.startsWith("/api/")) return json({ error: "Not found" }, 404);
-      return env.ASSETS.fetch(req);
+      return await env.ASSETS.fetch(req);
     } catch (e) {
       console.error("unhandled", String(e));
       return json({ error: "Internal error" }, 500);
