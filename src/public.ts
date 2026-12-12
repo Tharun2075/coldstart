@@ -26,6 +26,7 @@ function publicStep(s: any) {
     duration_ms: Number.isInteger(s?.duration_ms) ? s.duration_ms : null,
     log_tail: runnerText(s?.log_tail ?? "") ?? "", screenshot: typeof s?.screenshot === "string" ? s.screenshot : null,
     ...(s?.kind === "materialize" && sanitizeFile(s?.file) ? { file: sanitizeFile(s.file) } : {}),
+    ...(s?.setup === true ? { setup: true } : {}),
   };
 }
 
@@ -102,6 +103,8 @@ export function publicCard(p: any, ahead?: number) {
       readme_url: str(ex.readme_url, 300) } : null,
     // Evidence: Prune's coverage check of the plan against the full README (verdict, reasons, latency, cache, receipt present).
     coverage: sanitizeCoverage(p.coverage),
+    // What ColdStart changed in the README's plan and why (never a proof); shown so a reader can check it.
+    runner_notes: (Array.isArray(p.runner_notes) ? p.runner_notes : []).map((n: unknown) => runnerText(n, 300)).filter(Boolean),
     steps: (p.steps ?? []).map(publicStep),
     first_failure: publicFailure(p.first_failure, v.outcome),
     final_screenshot: typeof p.final_screenshot === "string" ? p.final_screenshot : null,

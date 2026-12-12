@@ -92,6 +92,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
       cost_without_prune_usd: Number.isFinite(plan.extraction?.cost_without_prune_usd) ? plan.extraction.cost_without_prune_usd : null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
     coverage: plan?.coverage && typeof plan.coverage === "object" ? plan.coverage : null,
+    runner_notes: Array.isArray(plan?.runner_notes) ? plan.runner_notes.filter((n) => typeof n === "string").slice(0, 6) : [],
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.

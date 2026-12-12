@@ -156,7 +156,7 @@ test("public card JSON is an allowlist: internal ids, IP-derived data and runner
   assert.match(c.steps[0].log_tail, /~\/work\/_temp\/x/);
   assert.equal(c.extraction.receipt_signature.length, 16); // the card shows a prefix only
   assert.deepEqual(Object.keys(c).sort(), ["checks", "coverage", "error", "extraction", "final_screenshot", "first_failure", "job_id", "judge_action", "machine",
-    "manifest", "needs_review", "outcome", "proof", "repo", "run_url", "started_cold", "state_version", "status", "steps", "updated_at", "verdict_reason", "window"]);
+    "manifest", "needs_review", "outcome", "proof", "repo", "run_url", "runner_notes", "started_cold", "state_version", "status", "steps", "updated_at", "verdict_reason", "window"]);
   assert.equal(c.outcome, "readme_problem");
   const r: any = publicRow(STORED);
   for (const k of ["card_url", "run_url", "run_id", "machine", "batch_id", "model"]) assert.ok(!(k in r), `row.${k} must not be public`);

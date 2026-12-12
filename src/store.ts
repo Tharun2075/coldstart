@@ -24,6 +24,7 @@ export interface Payload {
   repo: { url: string; owner: string; name: string; sha: string | null; commit_date: string | null };
   extraction: Record<string, unknown> | null;
   coverage?: ReturnType<typeof sanitizeCoverage>;
+  runner_notes?: string[]; // P6: what ColdStart changed in the plan and why (clone folder, library setup, README probe page)
   window: { start: string; end: string };
   checks: ReturnType<typeof sanitizeChecks>;
   batch_id: string | null;
@@ -321,6 +322,7 @@ export class Store extends DurableObject {
       p.extraction = f.extraction ?? p.extraction;
       p.coverage = f.coverage !== undefined ? sanitizeCoverage(f.coverage) : (p.coverage ?? null);
       p.checks = f.checks ? sanitizeChecks(f.checks) : p.checks;
+      p.runner_notes = Array.isArray(f.runner_notes) ? f.runner_notes.filter((n: unknown) => typeof n === "string").slice(0, 6).map((n: string) => n.slice(0, 300)) : [];
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;
       p.machine = typeof f.machine === "string" ? f.machine.slice(0, 300) : null;

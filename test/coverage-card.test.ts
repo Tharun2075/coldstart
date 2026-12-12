@@ -78,3 +78,14 @@ test("our known-fault fixture keeps its red README verdict when coverage v1 repo
   assert.equal(v.outcome, "readme_problem"); assert.equal(v.started_cold, "no");
   assert.equal(verdictOf(failed("readme", cov, { owner: "someone", name: "app" })).outcome, "not_verified");
 });
+
+test("public card shows the setup label and ColdStart's plan notes (P6)", () => {
+  const c: any = publicCard({ job_id: "j", status: "passed", state_version: 3, repo: { url: "u", owner: "o", name: "r", sha: "s" },
+    extraction: null, steps: [{ title: "ColdStart setup (not from the README): x", command: "go mod tidy", kind: "command", setup: true, status: "passed" },
+      { title: "run", command: "go run main.go", kind: "command", status: "passed" }],
+    runner_notes: ["README says to open localhost:8080/ping; that page was probed instead of '/'", 7], first_failure: null, updated_at: "u" } as any);
+  assert.equal(c.steps[0].setup, true);
+  assert.equal("setup" in c.steps[1], false);
+  assert.deepEqual(c.runner_notes, ["README says to open localhost:8080/ping; that page was probed instead of '/'"]);
+  assert.deepEqual((publicCard({ job_id: "k", status: "queued", state_version: 1, repo: { url: "u", owner: "o", name: "r", sha: null }, steps: [] } as any) as any).runner_notes, []);
+});
