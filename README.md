@@ -1,6 +1,6 @@
 # ColdStart
 
-Demo walkthrough (2:56): https://youtu.be/un8VaE2Ff9g
+Demo video: https://youtu.be/9O44p05vNI8
 
 <p>
 <img src="docs/shots/1-landing.png" width="24%" alt="ColdStart landing page: an AI summary's guess beside a real cold run that failed with exit 127, and the box to paste a repository URL">
