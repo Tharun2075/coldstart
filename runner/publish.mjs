@@ -6,10 +6,24 @@ import { decideBlame } from "./blame.mjs";
 import { SHIELD_REASON } from "./extract.mjs";
 import { fileMeta, matchesReadme } from "./materialize.mjs";
 import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
+import { MAX_ARTIFACT, label, useContainer, validateContainer } from "./container.mjs";
+import { readFileSync, statSync } from "node:fs";
 
-const [planPath, resultPath] = process.argv.slice(2);
-const plan = readJson(planPath, null);
-const result = readJson(resultPath, null);
+/** P14: read a JSON artifact only when its sha256 equals the digest the producing job put in its job output
+ *  (`want`). Job outputs cannot be changed by a later job, so an artifact replaced afterwards (for example by
+ *  code holding the Actions runtime token) is ignored. want undefined = not run by the workflow (local use). */
+export function pinnedJson(path, want) {
+  if (want === undefined) return readJson(path, null);
+  if (!/^[0-9a-f]{64}$/.test(String(want))) return null;
+  try {
+    const buf = readFileSync(path);
+    return createHash("sha256").update(buf).digest("hex") === want ? JSON.parse(buf.toString("utf8")) : null;
+  } catch { return null; }
+}
+
+const [planPath, resultPath, containerPath] = process.argv.slice(2);
+const plan = pinnedJson(planPath, process.env.PLAN_SHA256);
+const result = pinnedJson(resultPath, process.env.RESULT_SHA256);
 const JPEG = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const STATUSES = ["passed", "failed", "timed_out", "not_run", "running", "interrupted"];
 const MAX_BODY = 1.9 * 1024 * 1024;
@@ -30,7 +44,7 @@ export const serverError = (p, r, status) => status === "failed" && probed(p, r)
 
 /** readmeBuf: the README bytes GitHub serves at plan.sha (fetched here); a materialize step whose recorded byte range
  *  no longer hashes to its sha256 is not counted as passed. null = could not fetch, the extract job's check stands. */
-export function buildFinal(plan, result, env = {}, readmeBuf = null) {
+export function buildFinal(plan, result, env = {}, readmeBuf = null, container = null) {
   const planned = plan?.steps ?? [];
   const got = Array.isArray(result?.steps) ? result.steps : [];
   const steps = planned.map((p, i) => {
@@ -110,10 +124,41 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
     runner_notes: [...new Set([...(Array.isArray(result?.adaptations) ? result.adaptations : []), ...(Array.isArray(plan?.runner_notes) ? plan.runner_notes : [])])].filter((n) => typeof n === "string").slice(0, 6),
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
+  if (container && useContainer(plan) && status !== "passed") applyContainer(body, container, planned.length);
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.
   if (JSON.stringify(body).length > MAX_BODY) for (const s of body.steps) if (s.screenshot !== body.final_screenshot) s.screenshot = null;
   if (JSON.stringify(body).length > MAX_BODY) { for (const s of body.steps) s.screenshot = null; body.final_screenshot = null; }
   return body;
+}
+
+/** P14: fold the container job's VALIDATED artifact (validateContainer) into the card. Only a real HTTP answer
+ *  below 400 on a loopback port counts as started; the card then shows one synthetic server step, which the
+ *  worker judges as `started_inferred` (src/validate.ts inferredVerdict) with inferred.from = the file. */
+export function applyContainer(body, c, plannedCount) {
+  const what = label(c.source);
+  if (c.started && Number.isInteger(c.http_status) && c.http_status < 400 && Number.isInteger(c.host_port)) {
+    const url = `http://127.0.0.1:${c.host_port}/`;
+    body.status = "passed"; body.error = null; body.first_failure = null; body.final_screenshot = null;
+    body.steps = [{ index: 0, title: `Start it from ${what}`, kind: "server", inferred: true, cwd: ".",
+      command: c.source === "compose" ? `docker compose -f ${c.file} up --build` : `docker build -f ${c.file} . && docker run`,
+      status: "passed", exit_code: null, duration_ms: null, log_tail: c.first_bytes, screenshot: null, suggestion: null,
+      ran_in: null, ready_url: url, http_status: c.http_status, ready_url_hit: url }];
+    body.inferred = { from: c.file, note: `README gives no run steps; we tried the standard way from ${c.file}` };
+    body.runner_notes = [`started from ${what}`, ...body.runner_notes.filter((n) => n !== `started from ${what}`)].slice(0, 6);
+    return body;
+  }
+  const why = (c.http_status ? `answered HTTP ${c.http_status}` : c.reason || "no answer").slice(0, 200);
+  body.runner_notes = [...body.runner_notes, `${what} did not start: ${why}`.slice(0, 300)].slice(0, 6);
+  if (!plannedCount && body.status === "no_quickstart" && !body.inferred) {
+    body.inferred = { from: c.file, note: `README gives no run steps; we tried the standard way from ${c.file}`, reason: why };
+    body.error = `no_quickstart: standard start also failed (${why})`;
+  }
+  return body;
+}
+
+/** The container artifact as text, only if small; validateContainer does the rest. */
+export function containerArtifact(path, plan) {
+  try { return path && statSync(path).size <= MAX_ARTIFACT ? validateContainer(readFileSync(path, "utf8"), plan) : null; } catch { return null; }
 }
 
 /** W3 run manifest: sha256 of the README GitHub serves at the extracted SHA (the same API and ref the
@@ -157,7 +202,9 @@ async function send(body) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const readmeBuf = await readmeBytes(plan);
-  const body = buildFinal(plan, result, process.env, readmeBuf);
+  const container = containerArtifact(containerPath, plan);
+  if (container) log(`container ${container.source} ${container.file}: ${container.started ? `HTTP ${container.http_status}` : "did not start"}`);
+  const body = buildFinal(plan, result, process.env, readmeBuf, container);
   body.readme_sha256 = readmeBuf ? createHash("sha256").update(readmeBuf).digest("hex") : null;
   log(`readme sha256 ${body.readme_sha256 ?? "not available"}`);
   log(`verdict ${body.status}; steps ${body.steps.map((s) => s.status).join(",")}`);

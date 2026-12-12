@@ -45,6 +45,8 @@ jobs:
     outputs:
       step_count: ${{ steps.plan.outputs.step_count }}
       services: ${{ steps.plan.outputs.services }}
+      plan_sha256: ${{ steps.pin.outputs.plan_sha256 }}
+      container: ${{ steps.pin.outputs.container }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -64,6 +66,13 @@ jobs:
           FEATHERLESS_API_KEY: ${{ secrets.FEATHERLESS_API_KEY }}
           FEATHERLESS_MODEL: ${{ vars.FEATHERLESS_MODEL }}
         run: node runner/extract.mjs plan.json
+      - id: pin
+        name: Pin the plan (sha256) and decide the container path
+        # Later jobs and publish read plan.json only if it still hashes to this job output, which no later job can
+        # change. container=yes mirrors runner/container.mjs useContainer(): no README steps, no shield block.
+        run: |
+          echo "plan_sha256=$(sha256sum plan.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "container=$(jq -r 'if .shield_block then "no" elif (.error != null and .error != "no README found at this commit") then "no" elif (((.steps // []) | length) == 0 or .inferred) then "yes" else "no" end' plan.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: plan
@@ -101,6 +110,8 @@ jobs:
         image: ${{ contains(needs.extract.outputs.services, 'redis') && 'redis:7' || '' }}
         ports: ["6379:6379"]
         options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
+    outputs:
+      result_sha256: ${{ steps.pin.outputs.result_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -111,6 +122,10 @@ jobs:
         with:
           name: plan
           path: plan
+      - name: Check the plan is the one extract made
+        env:
+          PLAN_SHA256: ${{ needs.extract.outputs.plan_sha256 }}
+        run: echo "$PLAN_SHA256  plan/plan.json" | sha256sum -c --quiet
       # Baseline = a fresh developer laptop with the common toolchains, nothing project-specific.
       # Official setup actions (MIT/Apache); single-binary tools are copied to /usr/local/bin so
       # the unprivileged `coldstart` user can reach them (/home/runner is closed to it).
@@ -155,6 +170,12 @@ jobs:
       - name: Kill leftover target processes
         if: always()
         run: sudo pkill -KILL -u coldstart || true
+      - id: pin
+        name: Pin the result (sha256)
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/cs-result/result.json"
+          if [ -f "$f" ]; then echo "result_sha256=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -164,7 +185,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [extract, execute]
+    needs: [extract, execute, container]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -185,6 +206,11 @@ jobs:
         with:
           name: result
           path: result
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: container
+          path: container
       - name: Validate and send signed final result
         env:
           CALLBACK_HMAC_SECRET: ${{ secrets.CALLBACK_HMAC_SECRET }}
@@ -192,5 +218,47 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           EXTRACT_RESULT: ${{ needs.extract.result }}
           EXECUTE_RESULT: ${{ needs.execute.result }}
+          PLAN_SHA256: ${{ needs.extract.outputs.plan_sha256 }}
+          RESULT_SHA256: ${{ needs.execute.outputs.result_sha256 }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: node runner/publish.mjs plan/plan.json result/result.json
+        # container/container.json is UNTRUSTED (repo code ran with Docker = root on that VM): publish reads it
+        # only through runner/container.mjs validateContainer (8 KB cap, exact keys, ranges, plain text).
+        run: node runner/publish.mjs plan/plan.json result/result.json container/container.json
+
+  # P14: repositories whose only way to start is a Dockerfile or a compose file. Docker = root on this VM, so
+  # this job holds nothing worth stealing: no permissions, no secrets, no OIDC, no HMAC, no outputs. Its one
+  # artifact is untrusted data that publish validates; the plan it reads is checked against extract's pin.
+  container:
+    needs: extract
+    if: needs.extract.outputs.container == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions: {}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: runner
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan
+          path: plan
+      - name: Check the plan is the one extract made
+        env:
+          PLAN_SHA256: ${{ needs.extract.outputs.plan_sha256 }}
+        run: echo "$PLAN_SHA256  plan/plan.json" | sha256sum -c --quiet
+      - name: Start it from its Dockerfile or compose file and probe the port
+        timeout-minutes: 7
+        run: node bundle/runner/container.mjs plan/plan.json "$RUNNER_TEMP/cs-container/container.json"
+      - name: Remove containers
+        if: always()
+        timeout-minutes: 1
+        run: docker rm -f $(docker ps -aq) 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: container
+          path: ${{ runner.temp }}/cs-container/container.json
+          if-no-files-found: ignore
+          retention-days: 7
