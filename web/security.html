@@ -86,7 +86,7 @@
       <ul class="risks">
         <li><strong>Outbound network is allowed from the execute job.</strong> Installs need it. Repository code can reach the internet, but it holds no secret to send.</li>
         <li><strong>Public repositories only.</strong> ColdStart never takes a token for a private repository.</li>
-        <li><strong>The runner has a time limit.</strong> A run that needs longer than 12 minutes is shown as not decided, never as a README fault.</li>
+        <li><strong>The runner has a time limit.</strong> A run whose README steps need longer than 16 minutes in total is shown as not decided, never as a README fault.</li>
         <li><strong>The Prune receipt is not verified by us.</strong> Each card shows which model answered and the receipt Prune returned, but ColdStart does not check that receipt's signature.</li>
       </ul>
     </section>

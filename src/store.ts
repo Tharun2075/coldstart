@@ -7,7 +7,9 @@ import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDisp
 import { cleanStepEvent, finalBindingError, sanitizeBrief, sanitizeChecks, sanitizeCoverage, verdictOf, inferredNote, TERMINAL } from "./validate";
 export { TERMINAL };
 
-const JOB_TIMEOUT_MS = 12 * 60 * 1000;
+/** P18: one time budget. Runner steps get 16 min (runner/execute.mjs JOB_BUDGET_MS); the whole
+ *  pipeline (extract 4 + execute 20 + publish 3 min) ends by 27, so we wait 28 before calling a job incomplete. */
+export const JOB_TIMEOUT_MS = 28 * 60 * 1000;
 const WAIT_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 /** Jobs holding a runner. "waiting" jobs are queued here and dispatched by pump() when a slot frees. */
 const ACTIVE = `status IN ('queued','running')`;
@@ -217,7 +219,7 @@ export class Store extends DurableObject {
       const never = row.status === "waiting";
       p.status = "incomplete";
       p.error = p.error ?? (never ? "No runner became free within 3 hours; this job never started."
-        : "No final result arrived within 12 minutes; the run was marked incomplete.");
+        : "No final result arrived within 28 minutes; the run was marked incomplete.");
       for (const s of p.steps) if (s.status === "running" || s.status === "pending") s.status = s.status === "running" ? "interrupted" : "not_run";
       out.push(this.save(row, p));
     }

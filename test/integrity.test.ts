@@ -225,8 +225,8 @@ test("integrity c: a replayed final is a no-op, cannot land on another job or ru
 test("integrity d: a final that arrives after the run timed out or was cancelled cannot revive the card", async () => {
   world = makeWorld();
   const a = await runningJob("alpha", "1001");
-  // The 12-minute run timer has run out (dispatch time moved 13 minutes back).
-  world.db.prepare(`UPDATE runs SET created_ms=? WHERE job_id=?`).run(Date.now() - 13 * 60 * 1000, a);
+  // The 28-minute run timer has run out (dispatch time moved 29 minutes back).
+  world.db.prepare(`UPDATE runs SET created_ms=? WHERE job_id=?`).run(Date.now() - 29 * 60 * 1000, a);
   const late = await postFinal(a, goodFinal(a, "1001", "passed"));
   assert.equal(late.status, 409);
   const c = await card(a);
@@ -234,7 +234,7 @@ test("integrity d: a final that arrives after the run timed out or was cancelled
   assert.equal(c.started_cold, "unknown");
   // Same check inside the Store write itself (no read in between): the timeout is applied in the transaction.
   const b = await runningJob("beta", "2002");
-  world.db.prepare(`UPDATE runs SET created_ms=? WHERE job_id=?`).run(Date.now() - 13 * 60 * 1000, b);
+  world.db.prepare(`UPDATE runs SET created_ms=? WHERE job_id=?`).run(Date.now() - 29 * 60 * 1000, b);
   assert.equal(world.store.finalize(b, goodFinal(b, "2002", "passed")).code, 409);
   assert.equal(world.store.progress(b, { event: "step", seq: 90, index: 0, status: "passed", run_id: "2002", run_attempt: "1" }).code, 409);
   // A cancelled dispatch (job set to error) cannot be finalised either.

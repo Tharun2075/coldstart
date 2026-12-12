@@ -7,6 +7,9 @@ const typed = new Set(); // step indexes whose command already typed in
 const started = Date.now();
 let timer = null, lastVersion = -1, failures = 0;
 
+// P18: same value as JOB_BUDGET_MS in runner/execute.mjs (test/p18-budget.test.mjs checks it).
+const RUN_BUDGET_TEXT = "16 minutes for all README steps together; a run cut off by it is not decided, never red";
+
 function el(tag, attrs = {}, ...kids) {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -72,6 +75,7 @@ function verdict(p) {
   // Same commit + same README -> same plan: say when the saved plan was first made.
   if (ex && ex.plan_reused_at) add("Plan", `plan reused from ${String(ex.plan_reused_at).slice(0, 10)} (same commit, same README)`);
   if (p.machine) add("Machine", p.machine);
+  add("Time limit", RUN_BUDGET_TEXT);
   if (ex && ex.provider === "prune") add("Prune receipt", pruneReceipt(ex));
   if (p.run_url) add("Runner log", el("a", { href: p.run_url, rel: "noopener", text: "GitHub Actions run" }));
   sec.append(dl);
