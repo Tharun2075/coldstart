@@ -167,6 +167,9 @@ export function gateStoredRow(o: Record<string, any>) {
     if (ff) { if (ff.blame === "readme" || ff.blame === "prerequisite") ff.blame = null; }
     return { ...o, first_failure: ff, outcome: "not_verified", started_cold: "unknown", proof: null, verdict_reason: why };
   };
+  // P19: a probe note (unbuilt page, off-host redirect, stale port) keeps the row grey whatever it stored.
+  const pn = Array.isArray(o.steps) ? o.steps.find((s: any) => typeof s?.probe_note === "string" && s.probe_note) : null;
+  if (pn && o.outcome !== "not_verified") return grey(`${String(pn.probe_note).slice(0, 200)}; startup not verified`);
   // A third-party red row keeps red only when the card-time full-proof check held (red_proof) and it quotes README lines.
   const proven = ff?.red_proof === true && Array.isArray(ff?.evidence) && ff.evidence.length > 0;
   if (o.outcome === "readme_problem" && !allowed && !proven)

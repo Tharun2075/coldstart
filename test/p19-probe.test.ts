@@ -6,6 +6,7 @@ import { verdictOf, sanitizeSteps } from "../src/validate.ts";
 import { defangMarks, latchFatal, probe, offHost, unbuiltPage, staticServerCmd, creditedPort, parseLsofPorts, UNBUILT_NOTE } from "../runner/execute.mjs";
 import { decideBlame } from "../runner/blame.mjs";
 import { buildFinal } from "../runner/publish.mjs";
+import { gateStoredRow } from "../src/public.ts";
 
 const repo = { owner: "someone", name: "app" };
 const srv = (extra: any = {}) => ({ index: 1, kind: "server", status: "passed", command: "npm run dev", http_status: 200, ready_url: "http://127.0.0.1:5173/", ...extra });
@@ -126,5 +127,8 @@ test("case 7: probe notes never turn red, even on a failed run with README blame
       steps: [srv({ status: "timed_out", http_status: null, probe_note: note })] });
     assert.equal(v.outcome, "not_verified", note);
     assert.notEqual(run([srv({ probe_note: note })]).outcome, "started");
+    const row = gateStoredRow({ repo: "someone/app", outcome: "readme_problem", first_failure: { blame: "readme", red_proof: true, evidence: ["x"] }, steps: [srv({ probe_note: note })] });
+    assert.equal(row.outcome, "not_verified");
+    assert.equal(row.first_failure.blame, null);
   }
 });
