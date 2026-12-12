@@ -10,6 +10,7 @@ import { JOB_ID, LICENSE_RE, log, parseWindow, planCache, progress, validateStep
 import { createHash } from "node:crypto";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
+import { repoFacts } from "./brief.mjs";
 import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } from "./services.mjs";
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
@@ -258,6 +259,7 @@ async function repoDirs(owner, name, sha) {
     if (j.truncated || !Array.isArray(j.tree)) return null;
     const dirs = new Set(j.tree.filter((t) => t.type === "tree").map((t) => t.path));
     dirs.files = new Set(j.tree.filter((t) => t.type === "blob").map((t) => t.path)); // P11: package.json checks
+    dirs.sizes = new Map(j.tree.filter((t) => t.type === "blob" && Number.isInteger(t.size)).map((t) => [t.path, t.size])); // P14 judge brief
     return dirs;
   } catch { return null; }
 }
@@ -468,6 +470,11 @@ async function main() {
     // README blame needs evidence: scan the FULL README here (trusted job, no code runs) for install
     // lines, "save this as" hints and where each step's command appears; publish quotes these lines.
     plan.evidence = readmeEvidence(readme, cmds);
+    // P14 judge brief (runner/brief.mjs): needs, code facts and run steps, each quoted from a repo file. Never fatal.
+    try {
+      plan.brief_facts = dirs?.files ? await repoFacts({ files: dirs.files, sizes: dirs.sizes, read: raw, readme, sha: plan.sha,
+        readmePath: String(plan.readme_url ?? "").split("/").pop() || "README.md" }) : null;
+    } catch (e) { plan.brief_facts = null; log(`brief facts skipped: ${String(e.message).slice(0, 200)}`); }
   } catch (e) {
     plan.error = String(e.message);
     log("extract error:", plan.error);

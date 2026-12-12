@@ -265,6 +265,11 @@ async function main() {
     result.error = `Clone of ${plan.sha} failed: ${tail(clone.output(), 2000)}`;
     save(); return;
   }
+  // P14 judge brief: lines of tracked source (no vendored or built files). Read-only, 30 s cap; omitted on any doubt.
+  const loc = runAs(`git ls-files -z | grep -zE '\\.(m?[jt]sx?|cjs|py|go|rs|java|kt|swift|dart|rb|php|cs|cpp|cc|c|h|sol|vue|svelte|html|css|scss)$' | grep -zvE '(^|/)(node_modules|vendor|dist|build)/|\\.min\\.js$' | xargs -0 -r cat -- 2>/dev/null | wc -l`, WS, 30000);
+  const lr = await loc.done;
+  const locN = Number(stripMark(loc.output()).trim().split("\n").pop());
+  if (lr.code === 0 && Number.isInteger(locN) && locN > 0) result.code_loc = locN;
 
   let failed = false;
   let cur = WS; // carried working directory, like one terminal session

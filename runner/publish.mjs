@@ -3,6 +3,7 @@
 // job produced nothing, synthesise an honest "incomplete" result.
 import { createHash, createHmac } from "node:crypto";
 import { decideBlame } from "./blame.mjs";
+import { buildBrief } from "./brief.mjs";
 import { SHIELD_REASON } from "./extract.mjs";
 import { fileMeta, matchesReadme } from "./materialize.mjs";
 import { API, JOB_ID, RUN_ATTEMPT, RUN_ID, LOG_TAIL, log, readJson, tail } from "./lib.mjs";
@@ -110,6 +111,8 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
     runner_notes: [...new Set([...(Array.isArray(result?.adaptations) ? result.adaptations : []), ...(Array.isArray(plan?.runner_notes) ? plan.runner_notes : [])])].filter((n) => typeof n === "string").slice(0, 6),
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
+  // P14 judge brief: repo-file facts from extract plus what this run did; the worker shows it on grey cards only.
+  try { body.judge_brief = plan ? buildBrief(plan, result, steps, status) : null; } catch { body.judge_brief = null; }
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.
   if (JSON.stringify(body).length > MAX_BODY) for (const s of body.steps) if (s.screenshot !== body.final_screenshot) s.screenshot = null;
   if (JSON.stringify(body).length > MAX_BODY) { for (const s of body.steps) s.screenshot = null; body.final_screenshot = null; }
