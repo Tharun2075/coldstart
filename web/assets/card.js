@@ -38,6 +38,7 @@ const OUTCOME = {
   inconclusive_runner: { cls: "unknown", lead: "", word: "Not decided" },
   not_verified: { cls: "unknown", lead: "", word: "Not verified" },
   no_quickstart: { cls: "unknown", lead: "", word: "No quickstart to run" },
+  started_inferred: { cls: "steps", lead: "", word: "Started from standard files" },
 };
 const titleWord = (p) => (OUTCOME[p.outcome] ? `${OUTCOME[p.outcome].lead}${OUTCOME[p.outcome].word}` : "running");
 
@@ -54,7 +55,9 @@ function verdict(p) {
   const h = el("h1", {}, o.lead, el("span", { class: "word", text: o.word }));
   const sec = el("section", {}, el("div", { class: `verdict ${o.cls}` }, h), verdictLine(p));
   if (!TERMINAL.includes(p.status)) sec.append(el("p", { class: "status-line" }, el("span", { class: "pulse", "aria-hidden": "true" }), p.status === "waiting" && p.ahead ? `Waiting for a free runner: ${p.ahead} job${p.ahead === 1 ? "" : "s"} ahead. ColdStart runs 4 at a time.` : STATUS_TEXT[p.status] || p.status));
-  else if (p.status === "no_quickstart") sec.append(el("p", { class: "status-line", text: "No runnable quickstart commands were found in the README, so nothing was run." }));
+  if (p.inferred) sec.append(el("p", { class: "status-line", text: p.inferred.note }));
+  if (p.inferred && p.outcome === "no_quickstart" && p.verdict_reason && p.verdict_reason !== p.error) sec.append(el("p", { class: "state-msg", text: p.verdict_reason }));
+  else if (p.status === "no_quickstart" && !p.inferred) sec.append(el("p", { class: "status-line", text: "No runnable quickstart commands were found in the README, so nothing was run." }));
   if (p.error && p.status !== "passed") sec.append(el("p", { class: "state-msg", text: p.error }));
   if (p.judge_action) sec.append(el("p", { class: "status-line" }, el("strong", { text: "Judge action: " }), p.judge_action));
   if (p.needs_review) sec.append(el("p", { class: "state-msg error", text: "Another run of this commit finished at the same time; this card is flagged for a human check." }));
@@ -118,7 +121,7 @@ function prunePanel(p) {
   } else add("Draft", `${PROVIDER_NAME[ex.provider] || ex.provider || "no provider"}: Prune did not answer`);
   if (cov) {
     // The incomplete label must match the verdict: a passing run keeps its evidence; our known-fault fixtures keep their README verdict.
-    const pass = ["started", "smoke_passed", "steps_passed", "security_selftest"].includes(p.outcome);
+    const pass = ["started", "started_inferred", "smoke_passed", "steps_passed", "security_selftest"].includes(p.outcome);
     const text = cov.verdict === "incomplete" && pass ? "incomplete: noted only, the run passed on its own evidence"
       : cov.verdict === "incomplete" && (p.outcome === "readme_problem" || p.outcome === "needs_tool") ? "incomplete: noted only, this is our own known-fault fixture"
       : COVERAGE_WORD[cov.verdict] || cov.verdict;

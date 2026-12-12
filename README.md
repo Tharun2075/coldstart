@@ -99,6 +99,7 @@ Every finished card has exactly one outcome (`outcome` in the JSON, computed by 
 | `inconclusive_runner` | grey **Not decided: our runner could not ...** | our runner was the reason: an interactive prompt, no Docker daemon, a network error, our 120 s step limit, or example code the README asks you to save as a file | no |
 | `not_verified` | grey **Not verified** | a server answered HTTP 4xx, a run is older than the HTTP status record ("legacy result, startup not verified"), or a README fault on a repo we cannot yet verify (below) | no |
 | `no_quickstart` | grey **No quickstart to run** | the README has no runnable quickstart, so nothing ran | no |
+| `started_inferred` | green **Started from standard files** | the README gives no run steps; we tried the standard way from the project's own files (package.json script, index.html, Python entry, go.mod) and a server answered HTTP < 400 | no (counted apart from "started cold"); if that start also fails the card stays grey `no_quickstart`: "standard start also failed (<reason>)", never a README problem |
 
 Rules that keep red honest:
 

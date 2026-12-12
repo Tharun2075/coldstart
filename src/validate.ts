@@ -56,6 +56,7 @@ export function sanitizeSteps(steps: any[]) {
     command: str(s?.command, 1000) ?? "",
     cwd: str(s?.cwd, 200) ?? ".",
     ...(s?.setup === true ? { setup: true } : {}),
+    ...(s?.inferred === true ? { inferred: true } : {}),
     kind: s?.kind === "server" ? "server" : s?.kind === "materialize" && sanitizeFile(s?.file) ? "materialize" : "command",
     ...(s?.kind === "materialize" && sanitizeFile(s?.file) ? { file: sanitizeFile(s.file) } : {}),
     ready_url: str(s?.ready_url, 200),
@@ -126,7 +127,7 @@ export type Blame = (typeof BLAMES)[number];
 export const blameOf = (ff: any): Blame | null => (BLAMES.includes(ff?.blame) ? ff.blame : null);
 
 // ---------- outcome model (P4) ----------
-export const OUTCOMES = ["started", "smoke_passed", "security_selftest", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "not_verified", "no_quickstart"] as const;
+export const OUTCOMES = ["started", "smoke_passed", "security_selftest", "steps_passed", "readme_problem", "needs_tool", "inconclusive_runner", "not_verified", "no_quickstart", "started_inferred"] as const;
 export type Outcome = (typeof OUTCOMES)[number];
 export type StartedCold = "yes" | "no" | "unknown" | "not_applicable" | null;
 export interface Proof { kind: "server" | "cli" | "tests" | "installed" | "security"; text: string; label?: string }
@@ -229,6 +230,7 @@ export const JUDGE_ACTION: Record<Outcome, string> = {
   inconclusive_runner: "Not decided; check by hand",
   not_verified: "Not decided; check by hand",
   no_quickstart: "No quickstart to run",
+  started_inferred: "Ran from the project's standard files, not README steps; open the app proof",
 };
 export function judgeAction(outcome: unknown): string | null {
   return (OUTCOMES as readonly unknown[]).includes(outcome) ? JUDGE_ACTION[outcome as Outcome] : null;
@@ -239,10 +241,30 @@ export const SMOKE_LABEL = "CLI/library smoke check passed, not an app start";
 /** Card text when Prune Shield refuses a README as a prompt injection (same string in runner/extract.mjs). */
 export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt injection)";
 
-export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any; secrets_needed?: unknown; services?: unknown }):
+/** P12: the card's words for a plan built from the project's standard files (same string in runner/infer.mjs). */
+export const inferredNote = (from: string) => `README gives no run steps; we tried the standard way from ${from}`;
+export const INFERRED_LABEL = "standard files, not README steps";
+
+/** P12: a run of the standard-files plan. Started only on a real HTTP answer below 400; any other end is grey
+ *  no_quickstart ("standard start also failed"), never a README fault, because the README gave no steps to blame. */
+function inferredVerdict(p: any, st: string): { outcome: Outcome; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
+  const note = inferredNote(str(p.inferred?.from, 200) ?? "the project's files");
+  const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed" && x?.kind !== "materialize" && !x?.setup);
+  const srv = st === "passed" ? steps.find((x: any) => x.kind === "server") : null;
+  if (srv && Number.isInteger(srv.http_status) && srv.http_status < 400)
+    return { outcome: "started_inferred", started_cold: "not_applicable", reason: note, proof: { kind: "server",
+      text: `server answered HTTP ${srv.http_status} at ${srv.ready_url_hit || srv.ready_url || "the local URL"}`, label: INFERRED_LABEL } };
+  const bad = (p.steps ?? []).find((x: any) => x?.kind === "server" && Number.isInteger(x?.http_status) && x.http_status >= 400);
+  const why = str(p.inferred?.reason, 200) ?? (bad ? `the server answered HTTP ${bad.http_status}`
+    : st === "passed" ? "no server answered" : str(p.first_failure?.reason, 200) ?? (p.error ? String(p.error).slice(0, 200) : "the run did not finish"));
+  return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: `no_quickstart: standard start also failed (${why})` };
+}
+
+export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: any; error?: string | null; repo?: any; coverage?: any; secrets_needed?: unknown; services?: unknown; inferred?: any }):
   { outcome: Outcome | null; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
   const st = p?.status ?? "";
   if (!TERMINAL.includes(st)) return { outcome: null, started_cold: null, proof: null, reason: null };
+  if (p?.inferred && p.error !== SHIELD_REASON) return inferredVerdict(p, st);
   if (st === "no_quickstart") return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: null };
   if (st === "passed" && repoKey(p) === EVIL_FIXTURE) {
     // Our security fixture: each step is an attack that exits 0 only when it was denied. Never "starts cold".
@@ -319,7 +341,7 @@ export function galleryCounts(rows: { outcome?: string | null; provider?: string
   const n = (o: Outcome) => rows.filter((r) => r.outcome === o).length;
   const c = { total: rows.length, started: n("started"), smoke_passed: n("smoke_passed"), security_selftest: n("security_selftest"), steps_passed: n("steps_passed"), readme_problem: n("readme_problem"),
     needs_tool: n("needs_tool"), inconclusive_runner: n("inconclusive_runner"), not_verified: n("not_verified"), no_quickstart: n("no_quickstart"),
-    answered_by_prune: rows.filter((r) => r.provider === "prune").length };
+    started_inferred: n("started_inferred"), answered_by_prune: rows.filter((r) => r.provider === "prune").length };
   return { ...c, started_cold: c.started, failed_cold: c.readme_problem + c.needs_tool, runner_problem: c.inconclusive_runner,
     incomplete: c.inconclusive_runner };
 }
@@ -333,7 +355,7 @@ export function fuelerExport(p: any, origin: string) {
   const ff = p?.first_failure ?? null;
   const first_failure = ff ? { step: Number(ff.index) + 1, command: String(ff.command ?? ""), exit_code: ff.exit_code ?? null } : null;
   const card_url = `${origin}/c/${p.job_id}`;
-  const word = v.outcome === "started" ? "starts cold" : v.outcome === "smoke_passed" ? "passes a CLI smoke check (not an app start)"
+  const word = v.outcome === "started" ? "starts cold" : v.outcome === "started_inferred" ? "starts from its standard files (README gives no run steps)" : v.outcome === "smoke_passed" ? "passes a CLI smoke check (not an app start)"
     : v.outcome === "security_selftest" ? "security self-test passed" : verdict === "no" ? "fails cold" : v.outcome === "steps_passed" ? "installs (nothing started)"
     : v.outcome === "no_quickstart" ? "has no quickstart" : "not decided";
   const title = `ColdStart check: ${repo} ${word}`;

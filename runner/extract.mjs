@@ -13,6 +13,7 @@ import { fileMeta, materializeStep } from "./materialize.mjs";
 import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } from "./services.mjs";
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
+import { detectStandard, inferredNote } from "./infer.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -244,7 +245,7 @@ export function reusablePlan(e) {
   return e;
 }
 
-export const PLAN_RULES = "p11-cd"; // bump when a plan post-processing rule changes what a cached plan means
+export const PLAN_RULES = "p12-std"; // bump when a plan post-processing rule changes what a cached plan means
 export const stepsHash = (steps) => createHash("sha256").update(JSON.stringify((steps ?? []).map((s) => [s.kind, s.command, s.cwd]))).digest("hex");
 
 /** Every folder of the repo at this commit (git tree API), or null when unknown (then cd folding is skipped). */
@@ -404,10 +405,24 @@ async function main() {
     const pr = readmeProbe(lib.steps, readme);
     const ri = readmeInstall(pr.steps, readme);
     plan.steps = ri.steps;
+    // P12: the README gives no run steps: try the standard way from the project's own files (runner/infer.mjs).
+    // These steps are never README steps: the card says so, and a failure never blames the README.
+    if (!plan.steps.length && !plan.shield_block && dirs?.files) {
+      const std = await detectStandard({ files: dirs.files, read: async (path) => {
+        const fr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/contents/${path}?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
+        return fr.ok ? (await fr.text()).slice(0, 50000) : null;
+      } });
+      if (std) {
+        plan.inferred = { from: std.from, note: inferredNote(std.from), ...(std.reason ? { reason: std.reason } : {}) };
+        plan.steps = validateSteps(std.steps).steps.map((s) => ({ ...s, inferred: true }));
+        log(`inferred plan from ${std.from}: ${plan.steps.length} steps${std.reason ? ` (${std.reason})` : ""}`);
+      }
+    }
     plan.rejected.push(...ct.notes); // shown with the other skipped README commands
     plan.runner_notes = [serviceNote(plan.services, readme), ...(plan.cd_notes ?? []), ...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].filter(Boolean).slice(0, 6);
     const covHash = stepsHash(plan.steps);
-    plan.coverage = saved?.coverage && saved.coverage_steps_hash === covHash ? saved.coverage
+    plan.coverage = plan.inferred ? { verdict: "abstain", reasons: ["no README steps: the plan comes from the project's standard files"] }
+      : saved?.coverage && saved.coverage_steps_hash === covHash ? saved.coverage
       : await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps.filter((s) => !s.setup));
     if (!saved && won.name && !won.shield && won.r?.json?.steps?.length)
       await planCache("put", plan.sha, readmeDigest, cacheEntry(won, plan.coverage, covHash, new Date().toISOString()));
@@ -433,8 +448,9 @@ async function main() {
         cache_hit: plan.extraction.cache_hit ?? null, gateway_provider: plan.extraction.gateway_provider ?? null,
         latency_ms: plan.extraction.latency_ms ?? null, cost_usd: plan.extraction.cost_usd ?? null,
         cost_without_prune_usd: plan.extraction.cost_without_prune_usd ?? null, plan_reused_at: plan.extraction.plan_reused_at ?? null },
-      coverage: plan.coverage ?? null,
+      coverage: plan.coverage ?? null, inferred: plan.inferred ?? null,
       steps: plan.steps.map((s) => ({ title: s.title, command: s.command, cwd: s.cwd, kind: s.kind, ready_url: s.ready_url,
+        ...(s.inferred ? { inferred: true } : {}),
         ...(fileMeta(s) ? { file: fileMeta(s) } : {}) })) }, "coldstart");
   }
 }

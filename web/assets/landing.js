@@ -41,10 +41,10 @@ function node(tag, cls, text) {
 }
 
 /** One honest category per run: a fault of our runner is never put on the repo. */
-const BY_OUTCOME = { started: "yes", smoke_passed: "smoke", security_selftest: "sec", steps_passed: "steps", readme_problem: "readme", needs_tool: "tool", inconclusive_runner: "runner", not_verified: "unv", no_quickstart: "noqs" };
+const BY_OUTCOME = { started: "yes", smoke_passed: "smoke", security_selftest: "sec", steps_passed: "steps", started_inferred: "inf", readme_problem: "readme", needs_tool: "tool", inconclusive_runner: "runner", not_verified: "unv", no_quickstart: "noqs" };
 function category(r) { return BY_OUTCOME[r.outcome] || "runner"; }
 // Red only for a README fault or a missing tool; "not decided" is grey and never counted against the repo.
-const CHIP = { yes: ["passed", "starts cold"], smoke: ["neutral", "CLI smoke check"], sec: ["neutral", "security self-test"], steps: ["neutral", "installed / tests passed"], readme: ["failed", "README problem"],
+const CHIP = { yes: ["passed", "starts cold"], smoke: ["neutral", "CLI smoke check"], sec: ["neutral", "security self-test"], steps: ["neutral", "installed / tests passed"], inf: ["neutral", "started from standard files"], readme: ["failed", "README problem"],
   tool: ["failed", "needs extra tool"], runner: ["neutral", "not decided"], unv: ["neutral", "not verified"], noqs: ["neutral", "no quickstart"] };
 function verdictChip(r) { const [cls, t] = CHIP[category(r)]; return node("span", `chip ${cls}`, t); }
 /** Proof line; a CLI proof's command is repository text, so it is shown as code, not prose. */
@@ -58,7 +58,7 @@ function proofNode(r) {
 }
 function reasonText(r) {
   const c = category(r), ff = r.first_failure;
-  if (c === "noqs") return "The README has no runnable quickstart, so nothing was run.";
+  if (c === "noqs") return r.verdict_reason ? `${r.verdict_reason}.` : "The README has no runnable quickstart, so nothing was run.";
   if (c === "unv") return `Not verified: ${r.verdict_reason || "startup not verified"}.`;
   if (c === "runner") return `Not decided: ${r.verdict_reason || "our runner could not finish"}.`;
   if (ff && ff.reason) return ff.reason.replace(/^./, (x) => x.toUpperCase()) + ".";
@@ -74,7 +74,7 @@ function commitsText(c) {
 
 function renderGallery() {
   gList.replaceChildren();
-  const rows = gRows.filter((r) => gFilter === "all" || (category(r) === gFilter || (gFilter === "runner" && category(r) === "unv") || (gFilter === "steps" && category(r) === "smoke")));
+  const rows = gRows.filter((r) => gFilter === "all" || (category(r) === gFilter || (gFilter === "runner" && category(r) === "unv") || (gFilter === "steps" && category(r) === "smoke") || (gFilter === "yes" && category(r) === "inf")));
   if (!rows.length) {
     gList.append(node("p", "empty", gRows.length ? "No runs match this filter." : "No finished runs yet. Run a repo above and it can join the gallery."));
     return;
@@ -124,7 +124,7 @@ document.querySelectorAll(".filter").forEach((b) => b.addEventListener("click", 
     const g = await r.json();
     gRows = Array.isArray(g.rows) ? g.rows : [];
     const c = g.counts || {};
-    gCount.textContent = gRows.length ? `${c.started ?? c.started_cold} of ${c.total} started cold (HTTP probe) · ${c.smoke_passed ?? 0} CLI/library smoke check passed (not an app start) · ${c.steps_passed ?? 0} installed / tests passed (nothing to start) · ${c.readme_problem} README problem · ${c.needs_tool ?? 0} need an extra tool · ${(c.inconclusive_runner ?? c.runner_problem) + (c.not_verified ?? 0)} not decided or not verified (not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.${c.answered_by_prune != null ? ` README steps read by Prune in ${c.answered_by_prune} of ${c.total} runs.` : ""}` : "";
+    gCount.textContent = gRows.length ? `${c.started ?? c.started_cold} of ${c.total} started cold (HTTP probe) · ${c.started_inferred ?? 0} started from standard files (README gives no run steps; counted apart) · ${c.smoke_passed ?? 0} CLI/library smoke check passed (not an app start) · ${c.steps_passed ?? 0} installed / tests passed (nothing to start) · ${c.readme_problem} README problem · ${c.needs_tool ?? 0} need an extra tool · ${(c.inconclusive_runner ?? c.runner_problem) + (c.not_verified ?? 0)} not decided or not verified (not counted against the repo) · ${c.no_quickstart ?? 0} no quickstart.${c.answered_by_prune != null ? ` README steps read by Prune in ${c.answered_by_prune} of ${c.total} runs.` : ""}` : "";
     const m = gRows.map((r) => r.machine).find(Boolean);
     if (m) gMachine.textContent = `Machine for every run: ${m}. Nothing project-specific is preinstalled.`;
     renderGallery();

@@ -4,7 +4,7 @@
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
 import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDispatch, recentDurations } from "./db";
-import { cleanStepEvent, finalBindingError, sanitizeChecks, sanitizeCoverage, verdictOf, TERMINAL } from "./validate";
+import { cleanStepEvent, finalBindingError, sanitizeChecks, sanitizeCoverage, verdictOf, inferredNote, TERMINAL } from "./validate";
 export { TERMINAL };
 
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
@@ -24,6 +24,7 @@ export interface Payload {
   repo: { url: string; owner: string; name: string; sha: string | null; commit_date: string | null };
   extraction: Record<string, unknown> | null;
   coverage?: ReturnType<typeof sanitizeCoverage>;
+  inferred?: { from: string; note: string; reason?: string } | null; // P12: plan from the project's standard files, not the README
   runner_notes?: string[]; // P6: what ColdStart changed in the plan and why (clone folder, library setup, README probe page)
   window: { start: string; end: string };
   checks: ReturnType<typeof sanitizeChecks>;
@@ -322,6 +323,8 @@ export class Store extends DurableObject {
       p.extraction = f.extraction ?? p.extraction;
       p.coverage = f.coverage !== undefined ? sanitizeCoverage(f.coverage) : (p.coverage ?? null);
       p.checks = f.checks ? sanitizeChecks(f.checks) : p.checks;
+      p.inferred = f.inferred && typeof f.inferred.from === "string" ? { from: f.inferred.from.slice(0, 200), note: inferredNote(f.inferred.from.slice(0, 200)),
+        ...(typeof f.inferred.reason === "string" ? { reason: f.inferred.reason.slice(0, 200) } : {}) } : null;
       p.runner_notes = Array.isArray(f.runner_notes) ? f.runner_notes.filter((n: unknown) => typeof n === "string").slice(0, 6).map((n: string) => n.slice(0, 300)) : [];
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;

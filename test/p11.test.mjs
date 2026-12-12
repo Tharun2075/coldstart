@@ -55,7 +55,7 @@ test("(c) cd into a folder absent at that commit is a proven README problem with
   assert.ok(!absentCdProof({ first_failure: { status: "failed", blame: "readme", evidence: [{ text: "cd frontend" }] } }), "needs absent_at_commit");
 });
 
-test("plan cache key carries the rule version", () => assert.equal(PLAN_RULES, "p11-cd"));
+test("plan cache key carries the rule version", () => assert.equal(PLAN_RULES, "p12-std"));
 
 test("(d) installs get 600 s, everything else keeps its limit", () => {
   for (const c of ["npm install", "cd client && npm install", "npm ci", "pnpm install", "yarn", "yarn install", "pip install -r requirements.txt",

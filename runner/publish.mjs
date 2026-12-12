@@ -49,6 +49,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
     return {
       index: i, title: p.title, command: p.command, cwd: p.cwd, kind: p.kind, ready_url: p.ready_url ?? null,
       ...(p.setup === true ? { setup: true } : {}),
+      ...(p.inferred === true ? { inferred: true } : {}),
       status,
       exit_code: Number.isInteger(r.exit_code) ? r.exit_code : null,
       duration_ms: Number.isInteger(r.duration_ms) ? r.duration_ms : null,
@@ -65,7 +66,9 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
   if (!plan) { status = "incomplete"; error = `Extraction job did not finish (${env.EXTRACT_RESULT || "unknown"}).`; }
   else if (plan.shield_block) { status = "incomplete"; error = SHIELD_REASON; } // grey: never README blame, never "no quickstart"
   else if (plan.error) { status = plan.error.includes("README") ? "no_quickstart" : "incomplete"; error = plan.error; }
-  else if (!planned.length) { status = "no_quickstart"; error = "No runnable quickstart commands were found in the README."; }
+  else if (!planned.length) { status = "no_quickstart"; error = plan.inferred?.reason
+    ? `no_quickstart: standard start also failed (${String(plan.inferred.reason).slice(0, 200)})`
+    : "No runnable quickstart commands were found in the README."; }
   else if (!result) { status = "incomplete"; error = `Execute job produced no result (${env.EXECUTE_RESULT || "unknown"}).`; }
   else if (steps.some((s) => s.status === "failed" || s.status === "timed_out")) status = "failed";
   else if (steps.every((s) => s.status === "passed")) status = "passed";
@@ -81,7 +84,9 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
       ran: steps.filter((s) => s.index <= ff.index).map((s) => s.command),
       wrote: steps.filter((s) => s.file && s.status === "passed").map((s) => s.file.path.split("/").pop()) }),
     blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null,
-    ...absentCdBlame(ff, plan?.absent_cd) } : null;
+    ...absentCdBlame(ff, plan?.absent_cd),
+    // P12: a step we inferred from the project's files is never a README step: no README or tool blame.
+    ...(plan?.inferred ? { blame: null, evidence: [], reason: `standard start failed at: ${String(ff.command).split("\n").pop().slice(0, 160)}` } : {}) } : null;
   const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;
   const body = {
@@ -100,6 +105,8 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
     coverage: plan?.coverage && typeof plan.coverage === "object" ? plan.coverage : null,
     secrets_needed: Array.isArray(plan?.secrets_needed) ? plan.secrets_needed.filter((n) => typeof n === "string").map((n) => n.slice(0, 64)).slice(0, 12) : null,
     services: Array.isArray(plan?.services) ? plan.services.filter((n) => typeof n === "string").slice(0, 6) : null,
+    inferred: plan?.inferred && typeof plan.inferred.from === "string" ? { from: plan.inferred.from.slice(0, 200), note: String(plan.inferred.note ?? "").slice(0, 300),
+      ...(typeof plan.inferred.reason === "string" ? { reason: plan.inferred.reason.slice(0, 200) } : {}) } : null,
     runner_notes: Array.isArray(plan?.runner_notes) ? plan.runner_notes.filter((n) => typeof n === "string").slice(0, 6) : [],
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
