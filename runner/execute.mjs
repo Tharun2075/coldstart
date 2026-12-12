@@ -117,15 +117,34 @@ export function packageManagerOf(text) {
   try { const pm = JSON.parse(String(text ?? ""))?.packageManager; return typeof pm === "string" ? pm.slice(0, 200) : null; } catch { return null; }
 }
 
+/** P19: repo output may print our "[coldstart]" marker to forge a runner note (blame.mjs reads one). Every copy is
+ *  renamed "[repo]" except the folder notes our own inManifestDir wrapper echoes; runner notes are added after this. */
+export function defangMarks(text) {
+  return String(text ?? "").replace(/\[coldstart\]/g, (m, i, s) =>
+    (i === 0 || s[i - 1] === "\n") && /^\[coldstart\] no [\w.-]+ here; (?:ran in |installing in )/.test(s.slice(i, i + 200)) ? m : "[repo]");
+}
+
+/** P19: the compile-error latch over the whole stream: a 400-char overlap catches an error split across chunks;
+ *  once set it is never cleared (a later "compiled successfully" does not undo a fatal error). */
+export function latchFatal(st, chunk) {
+  if (!st.fatal) {
+    const e = compileErrorIn(st.tail.slice(-400) + chunk);
+    if (e) { st.error = e; st.fatal = true; }
+  }
+  st.tail = (st.tail + chunk).slice(-400);
+  return st;
+}
+
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
 function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
   const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...envWithVenv([...SAFE_ENV, ...SERVICE_ENV], venv),
     `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c",
     `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n${VENV_MARK}%s\\n' "$PWD" "\${VIRTUAL_ENV:-}"; exit $__cs_rc`],
     { stdio: ["ignore", "pipe", "pipe"] });
-  let out = "", buildError = null;
+  let out = "";
+  const fatal = { tail: "", error: null, fatal: false };
   // P18: the kept output is a 32 KB tail, so a compile error printed early would scroll away: latch it while streaming.
-  const add = (d) => { const t = d.toString("utf8"); buildError ??= compileErrorIn(out.slice(-400) + t); out = tail(out + t, LOG_TAIL * 2); };
+  const add = (d) => { const t = d.toString("utf8"); latchFatal(fatal, t); out = tail(out + t, LOG_TAIL * 2); };
   child.stdout.on("data", add);
   child.stderr.on("data", add);
   const done = new Promise((resolve) => {
@@ -133,7 +152,7 @@ function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
     const t = background ? null : setTimeout(() => { timedOut = true; killAll(); }, timeoutMs);
     child.on("close", (code, signal) => { if (t) clearTimeout(t); resolve({ code: code ?? (signal ? 137 : 1), timedOut }); });
   });
-  return { child, done, output: () => out, buildError: () => buildError };
+  return { child, done, output: () => defangMarks(out), buildError: () => fatal.error };
 }
 
 /** Write a materialize step's README bytes as `coldstart`, inside the work folder, never over an existing file or link.
@@ -223,15 +242,56 @@ export function parseSsPorts(text, pids) {
   }
   return out;
 }
-/** Ports the step's processes (all run as `coldstart`, killed after each step) are listening on right now. */
-function listeningPorts() {
-  const pg = spawnSync("pgrep", ["-u", "coldstart"], { encoding: "utf8" });
-  const pids = new Set(String(pg.stdout ?? "").split("\n").map(Number).filter((n) => n > 0));
+/** P19: listening ports of the given pids from `lsof -Fpn` output (a `p<pid>` line, then `n<addr>:<port>` lines). */
+export function parseLsofPorts(text, pids) {
+  const out = [];
+  let pid = 0;
+  for (const line of String(text ?? "").split("\n")) {
+    if (line.startsWith("p")) pid = Number(line.slice(1));
+    const port = line.startsWith("n") ? Number(/:(\d{1,5})$/.exec(line)?.[1]) : 0;
+    if (port > 0 && port < 65536 && pids.has(pid) && !out.includes(port)) out.push(port);
+  }
+  return out;
+}
+function pidsOf(user) { // null when pgrep itself failed (exit 1 = no process, a real answer)
+  const r = spawnSync("pgrep", ["-u", user], { encoding: "utf8" });
+  return r.error || r.status > 1 ? null : new Set(String(r.stdout ?? "").split("\n").map(Number).filter((n) => n > 0));
+}
+/** Ports the given processes listen on right now; null when neither ss nor lsof could tell. */
+function portsOf(pids) {
+  if (!pids) return null;
   if (!pids.size) return [];
   const ss = spawnSync("sudo", ["-n", "ss", "-ltnpH"], { encoding: "utf8", timeout: 5000 });
-  if (ss.status === 0) return parseSsPorts(ss.stdout, pids).slice(0, 6);
-  const lsof = spawnSync("sudo", ["-n", "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-u", "coldstart", "-a", "-Fn"], { encoding: "utf8", timeout: 5000 });
-  return [...new Set([...String(lsof.stdout ?? "").matchAll(/^n.*:(\d{1,5})$/gm)].map((m) => Number(m[1])))].slice(0, 6);
+  if (ss.status === 0) return parseSsPorts(ss.stdout, pids);
+  const lsof = spawnSync("sudo", ["-n", "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-u", "coldstart", "-a", "-Fpn"], { encoding: "utf8", timeout: 5000 });
+  return lsof.status === 0 ? parseLsofPorts(lsof.stdout, pids) : null;
+}
+/** P19: `pgrep -u coldstart` is user-wide: it also lists a child an earlier step left behind (killAll can miss one
+ *  that is mid-fork). So each step snapshots the pids and ports before it starts, and only pids new since then count. */
+function stepBaseline() {
+  const pids = pidsOf("coldstart");
+  return { pids, ports: portsOf(pids) ?? [] };
+}
+function stepPids(base) {
+  const now = pidsOf("coldstart");
+  return now && base.pids ? new Set([...now].filter((p) => !base.pids.has(p))) : null;
+}
+/** Ports this step's own (new) processes are listening on right now; null when no tool could tell. */
+function listeningPorts(base) {
+  const ports = portsOf(stepPids(base));
+  return ports && ports.filter((p) => !base.ports.includes(p)).slice(0, 6);
+}
+/** accept() for one probe() call: the URL's port must belong to this step (ports read once per call). */
+function ownedBy(base) {
+  const owned = listeningPorts(base), port = (u) => Number(new URL(u).port || 80);
+  const accept = (u) => creditedPort(port(u), owned, base.ports);
+  accept.stale = (u) => base.ports.includes(port(u));
+  return accept;
+}
+/** P19: why nothing counted although something listened: an off-machine redirect, or only a stale port. */
+function probeNote(seen) {
+  if (seen.offhost) return `the page redirected off this machine (${seen.offhost}); not a local page`.slice(0, 200);
+  return seen.stale ? `only a port that was open before this step was listening (${seen.stale}); not this step's server`.slice(0, 200) : null;
 }
 
 /** Same path on another port, every loopback host. */
@@ -248,15 +308,55 @@ export function serverDeadline(t0, limit, readyAt, remaining) {
 }
 
 /** `seen.error` keeps the last HTTP >= 500 answer: a server that answers 500 until the deadline is an app error, not a time limit. */
-export async function probe(urls, seen = {}) {
+/** P19: a redirect is followed only while it stays on loopback (up to 3 hops) and the final status counts; one that
+ *  leaves the machine is not ready (`seen.offhost`). `accept(url)` refuses a port this step did not open (`seen.stale`).
+ *  A hit below 300 carries its body (first 200 KB) so a static server's unbuilt index.html can be spotted. */
+const LOOPBACK = ["127.0.0.1", "localhost", "[::1]"];
+export function offHost(location, base) {
+  try { return !LOOPBACK.includes(new URL(location, base).hostname); } catch { return true; }
+}
+export const MAX_HOPS = 3, BODY_CAP = 200 * 1024;
+async function bodyOf(r) {
+  if (!r.body) return "";
+  const reader = r.body.getReader(), parts = [];
+  let n = 0;
+  try {
+    while (n < BODY_CAP) { const { done, value } = await reader.read(); if (done) break; parts.push(value); n += value.length; }
+  } catch { /* partial body is enough */ }
+  reader.cancel().catch(() => {});
+  return Buffer.concat(parts).subarray(0, BODY_CAP).toString("utf8");
+}
+export async function probe(urls, seen = {}, accept = () => true) {
   for (const u of urls) {
+    if (!accept(u)) { if (accept.stale?.(u)) seen.stale = u; continue; }
     try {
-      const r = await fetch(u, { signal: AbortSignal.timeout(3000), redirect: "manual" });
-      if (r.status < 500) return { url: u, status: r.status };
+      let at = u, r = null;
+      for (let hop = 0; ; hop++) {
+        r = await fetch(at, { signal: AbortSignal.timeout(3000), redirect: "manual" });
+        const loc = r.status >= 300 && r.status < 400 ? r.headers.get("location") : null;
+        if (!loc) break;
+        r.body?.cancel().catch(() => {});
+        if (offHost(loc, at)) { seen.offhost = new URL(loc, at).href.slice(0, 200); r = null; break; }
+        if (hop >= MAX_HOPS) break;
+        at = new URL(loc, at).href;
+      }
+      if (!r) continue;
+      if (r.status < 500) return { url: u, status: r.status, body: r.status < 300 ? await bodyOf(r) : "" };
       seen.error = { url: u, status: r.status };
     } catch { /* not up yet */ }
   }
   return null;
+}
+
+/** P19: a static file server answering with the repo's source index.html (Vite/CRA/templated) shows no app. */
+export const UNBUILT_NOTE = "the page is the unbuilt source index.html; it needs a build step";
+export const staticServerCmd = (cmd) => /(?:^|[\s;&|])(?:python3?\s+-m\s+(?:http\.server|SimpleHTTPServer)|(?:npx\s+(?:-y\s+)?)?serve(?:\s|$)|(?:npx\s+(?:-y\s+)?)?http-server\b|php\s+-S\b)/m.test(String(cmd ?? ""));
+export const unbuiltPage = (body) => /<script\b[^>]*\btype=["']?module["']?[^>]*\bsrc=["']?\/src\/|<script\b[^>]*\bsrc=["']?[^"'\s>]+\.(?:tsx|jsx|ts)["'\s>]|%PUBLIC_URL%|\{\{[^}]*\}\}/i.test(String(body ?? ""));
+
+/** P19: a port counts only if a process of this step opened it. `owned` = ports of this step's pids (null when no
+ *  tool could tell); without that, a port already listening before the step began is a stale child and never counts. */
+export function creditedPort(port, owned, pre) {
+  return Array.isArray(owned) ? owned.includes(port) : !pre.includes(port);
 }
 
 /** P18: the bundler's own words that the page is an error overlay, not the app. Same rules as src/validate.ts
@@ -393,9 +493,10 @@ async function main() {
     } else if (s.kind === "server") {
       // P17 fix 5: a server that exits at once on a known runner mismatch (OpenSSL 3, .bin not executable, start
       // without a build) gets ONE retry with the fixed command, the same rules as a command step.
-      let run, exited, urls, ready, readyAt, logPort, seen, retried = null;
+      let run, exited, urls, ready, readyAt, logPort, seen, base, retried = null;
       for (let attempt = 0; attempt < 2; attempt++) {
       const cmd = retried ? retried.command : adapted(s);
+      base = stepBaseline(); // P19: what listened before this attempt never counts as its server
       run = runAs(inManifestDir(guardCd(cmd)), cwd, limit, { background: true, venv });
       exited = null;
       run.done.then((r) => { exited = r; });
@@ -412,10 +513,10 @@ async function main() {
             log(`  server log says ready${logPort ? ` on port ${logPort}` : ""}; probing up to ${READY_GRACE_MS / 1000} s more`);
           }
         }
-        ready = await probe(urls, seen);
+        ready = await probe(urls, seen, ownedBy(base));
         if (!ready && Date.now() - t0 > 3000) { // P11: the log-line port first, then whatever the step really listens on
-          const extra = listeningPorts().filter((p) => !urls.some((u) => new URL(u).port === String(p)));
-          if (extra.length) { log(`  step is listening on port ${extra.join(", ")}`); urls = [...urls, ...extra.flatMap((p) => portVariants(s.ready_url, p))]; ready = await probe(urls, seen); }
+          const extra = (listeningPorts(base) ?? []).filter((p) => !urls.some((u) => new URL(u).port === String(p)));
+          if (extra.length) { log(`  step is listening on port ${extra.join(", ")}`); urls = [...urls, ...extra.flatMap((p) => portVariants(s.ready_url, p))]; ready = await probe(urls, seen, ownedBy(base)); }
         }
       }
       if (ready || !exited || exited.code === 0 || retried || seen.error) break;
@@ -441,6 +542,7 @@ async function main() {
         log(`  server answered HTTP ${ready.status} at ${ready.url}`);
         await confirmServer(s, ready, run);
         result.final_screenshot = s.screenshot ?? null;
+        if (staticServerCmd(retried ? retried.command : s.command) && unbuiltPage(ready.body)) s.probe_note = UNBUILT_NOTE;
       } else if (seen.error && !exited) {
         // The server was up and answered, but only with HTTP >= 500 until the deadline: report what it said.
         s.status = "failed"; s.exit_code = null; s.http_status = seen.error.status; s.ready_url_hit = seen.error.url;
@@ -450,7 +552,10 @@ async function main() {
         s.status = exited ? "failed" : "timed_out";
         s.exit_code = exited ? exited.code : null;
         failed = true;
+        const pn = probeNote(seen);
+        if (pn) s.probe_note = pn;
       }
+      if (s.probe_note) log(`  ${s.probe_note}`);
       killAll();
       await sleep(500);
       const readyNote = readyAt === null ? "" : `[coldstart] the server log printed a ready line${logPort ? ` naming port ${logPort}` : ""}; probing ran up to ${READY_GRACE_MS / 1000} s more and ${ready ? "the page answered" : "no page answered"}\n`;
@@ -459,6 +564,7 @@ async function main() {
       const retryNote = retried ? `[coldstart] first try failed; ${retried.note}\n` : "";
       s.log_tail = retryNote + readyNote + errNote + tail(stripMark(run.output()));
     } else {
+      const base = looksLikeRun(s.command) ? stepBaseline() : null; // P19: before the spawn, so the child is new
       const run = runAs(inManifestDir(guardCd(adapted(s))), cwd, limit, { venv });
       // P11: a command that starts an app is a server we did not know about: find its port and probe it.
       let hit = null, exited = null;
@@ -469,9 +575,11 @@ async function main() {
           await sleep(1000);
           if (Date.now() - t0 < 3000) continue;
           const sig = readySignal(stripMark(run.output()));
-          const ports = [...(sig.port ? [sig.port] : []), ...listeningPorts().filter((p) => p !== sig.port)];
-          if (ports.length) hit = await probe(ports.flatMap((p) => portVariants("http://127.0.0.1/", p)), seen);
+          const ports = [...(sig.port ? [sig.port] : []), ...(listeningPorts(base) ?? []).filter((p) => p !== sig.port)];
+          if (ports.length) hit = await probe(ports.flatMap((p) => portVariants("http://127.0.0.1/", p)), seen, ownedBy(base));
         }
+        if (hit && staticServerCmd(s.command) && unbuiltPage(hit.body)) s.probe_note = UNBUILT_NOTE;
+        else if (!hit && probeNote(seen)) s.probe_note = probeNote(seen);
       }
       if (hit) {
         s.kind = "server"; s.status = "passed"; s.exit_code = null; s.ready_url_hit = hit.url; s.http_status = hit.status;
