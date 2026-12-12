@@ -244,6 +244,7 @@ export function reusablePlan(e) {
   return e;
 }
 
+export const PLAN_RULES = "p11-cd"; // bump when a plan post-processing rule changes what a cached plan means
 export const stepsHash = (steps) => createHash("sha256").update(JSON.stringify((steps ?? []).map((s) => [s.kind, s.command, s.cwd]))).digest("hex");
 
 /** Every folder of the repo at this commit (git tree API), or null when unknown (then cd folding is skipped). */
@@ -253,7 +254,9 @@ async function repoDirs(owner, name, sha) {
     if (!r.ok) return null;
     const j = await r.json();
     if (j.truncated || !Array.isArray(j.tree)) return null;
-    return new Set(j.tree.filter((t) => t.type === "tree").map((t) => t.path));
+    const dirs = new Set(j.tree.filter((t) => t.type === "tree").map((t) => t.path));
+    dirs.files = new Set(j.tree.filter((t) => t.type === "blob").map((t) => t.path)); // P11: package.json checks
+    return dirs;
   } catch { return null; }
 }
 
@@ -348,7 +351,8 @@ async function main() {
     CONTEXT = `Repository: ${m[1]}/${m[2]}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`;
 
     // P10 stable plan: the same repo + SHA + README bytes reuse the plan saved by the first run.
-    const readmeDigest = createHash("sha256").update(readmeBuf).digest("hex");
+    // P11: the rules version is part of the key, so plans saved under older cd rules are read again once.
+    const readmeDigest = createHash("sha256").update(`rules=${PLAN_RULES}\n`).update(readmeBuf).digest("hex");
     const saved = reusablePlan(await planCache("get", plan.sha, readmeDigest));
     const won = saved
       ? { name: saved.name, r: saved.r, attempts: [{ provider: "plan-cache", outcome: `reused plan saved ${saved.saved_at}` }] }
@@ -379,7 +383,7 @@ async function main() {
     }
     // P10: README `cd <dir>` lines (and "in the X folder") become the working folder of the steps after them.
     const dirs = await repoDirs(m[1], m[2], plan.sha);
-    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; }
+    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; plan.absent_cd = fc.absent; }
     // P6 runner rules (runner/library.mjs): README clone-target folder, library example in a fresh project.
     const ct = applyCloneTarget(plan.steps, readme, m[1], m[2]);
     const manifests = {};

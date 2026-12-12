@@ -183,6 +183,13 @@ export function thirdPartyRedProof(p: { first_failure?: any; coverage?: any }): 
   const quoted = Array.isArray(ff.evidence) ? ff.evidence.filter((l: any) => typeof l?.text === "string" && l.text.trim()) : [];
   return quoted.length >= 1 && quoted.length <= 3;
 }
+/** P11: the runner proved the README's `cd` folder is absent at this commit (runner/publish.mjs absentCdBlame). */
+export function absentCdProof(p: { first_failure?: any }): boolean {
+  const ff = p?.first_failure;
+  if (!ff || blameOf(ff) !== "readme" || ff.absent_at_commit !== true) return false;
+  const quoted = Array.isArray(ff.evidence) ? ff.evidence.filter((l: any) => typeof l?.text === "string" && /^\s*cd\s/.test(l.text)) : [];
+  return quoted.length === 1;
+}
 /** Grey reason for an incomplete coverage pass. When the README itself asks for a database, .env secrets, API keys or
  *  an outside account, say that plainly first (P8): it is the README's own requirement, not a ColdStart gap. */
 const NEEDS_DB_OR_SECRETS = /\(database\)|\bdatabase\b|postgres|mysql|mongo|supabase|redis|sqlite|\.env\b|api[ _-]?keys?\b|secret|credential|access token/i;
@@ -273,6 +280,10 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   if (srvErr) return { outcome: "not_verified", started_cold: "unknown", proof: null,
     reason: `server answered HTTP ${srvErr.http_status} at ${srvErr.ready_url_hit || srvErr.ready_url || "the local URL"}: the app started but errored; not proven to be the README's fault` };
   const b = st === "failed" ? blameOf(p.first_failure) : null;
+  // P11: a README `cd X` into a folder absent from the repo tree at this commit is proven from the tree itself,
+  // whatever coverage said: red with the README line quoted.
+  if (st === "failed" && absentCdProof(p))
+    return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
   // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
   // On any failed run an incomplete coverage result is grey not_verified (it never touches a passing run).
   // Our own known-fault fixtures are exempt: their README fault is ground truth we wrote, and coverage v1 reports

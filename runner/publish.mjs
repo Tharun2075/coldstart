@@ -80,7 +80,8 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
       evidence: plan?.evidence && typeof plan.evidence === "object" ? plan.evidence : undefined,
       ran: steps.filter((s) => s.index <= ff.index).map((s) => s.command),
       wrote: steps.filter((s) => s.file && s.status === "passed").map((s) => s.file.path.split("/").pop()) }),
-    blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null } : null;
+    blame_note: typeof plan?.prereq_hint === "string" && plan.prereq_hint ? plan.prereq_hint.slice(0, 300) : null,
+    ...absentCdBlame(ff, plan?.absent_cd) } : null;
   const machine = typeof result?.machine === "string" ? result.machine.slice(0, 300) : null;
   const finalShot = typeof result?.final_screenshot === "string" && JPEG.test(result.final_screenshot) ? result.final_screenshot : null;
   const body = {
@@ -154,4 +155,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   log(`readme sha256 ${body.readme_sha256 ?? "not available"}`);
   log(`verdict ${body.status}; steps ${body.steps.map((s) => s.status).join(",")}`);
   if (!(await send(body))) process.exit(1);
+}
+
+/** P11: the failing step opens with a README `cd X` whose folder is absent from the repo tree at this commit
+ *  (git tree API, read at extraction) and the shell said so. That is the README's own fault, proven: the card
+ *  quotes the README line. Anything else (a folder an earlier step should have made, another error) keeps the
+ *  normal blame. */
+export function absentCdBlame(ff, absent) {
+  if (!ff || ff.status !== "failed" || !Array.isArray(absent) || !absent.length) return {};
+  const first = String(ff.command ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+  const m = /^cd\s+([^\s;&|]+)/.exec(first);
+  const hit = m && absent.find((a) => a && a.dir === m[1] && typeof a.quote === "string");
+  if (!hit || !/no such file or directory|can't cd|cannot cd|not a directory/i.test(String(ff.log_tail ?? ""))) return {};
+  return { blame: "readme", absent_at_commit: true, evidence: [{ text: hit.quote.slice(0, 200) }],
+    reason: `The README says '${hit.quote.slice(0, 80)}', but the folder '${hit.dir}' does not exist in the repository at this commit.` };
 }

@@ -36,9 +36,10 @@ export function resolveCd(cur, target, repoName, dirs) {
   let t = String(target).trim().replace(/^["']|["']$/g, "").replace(/\/+$/, "");
   if (!t || t === "~" || t.startsWith("/") || t.startsWith("~") || /[$`;&|<>()*?]/.test(t)) return null;
   // `cd <repo>/client` right after `git clone`: our checkout already is <repo>.
-  if (repoName) {
+  // P11: also the folder a README `git clone ... my-project` / `create-*` makes, or a `cd` right after `git clone`.
+  for (const name of (Array.isArray(repoName) ? repoName : [repoName]).filter(Boolean)) {
     const segs = t.split("/");
-    if (segs[0].toLowerCase() === String(repoName).toLowerCase() && !(dirs && dirs.has(norm(`${cur}/${segs[0]}`) ?? ""))) t = segs.slice(1).join("/") || ".";
+    if (segs[0].toLowerCase() === String(name).toLowerCase() && !(dirs && dirs.has(norm(`${cur}/${segs[0]}`) ?? ""))) { t = segs.slice(1).join("/") || "."; break; }
   }
   const shell = norm(cur === "." ? t : `${cur}/${t}`);
   if (!dirs) return shell;
@@ -75,39 +76,94 @@ export function readmeCwds(md, repoName, dirs) {
 
 const firstLine = (cmd) => String(cmd).split("\n")[0].trim();
 
+/** P11: folders a README reader is in right after cloning or scaffolding, which our checkout already is:
+ *  `git clone <url> my-project`, `npx create-x my-project` / `npm create x my-project`, and the `cd X` that is the
+ *  next command after a `git clone` line (READMEs write `cd my-project` for "go into what you cloned"). */
+export function cloneAliases(md) {
+  const out = new Set();
+  let afterClone = false;
+  for (const raw of String(md ?? "").split("\n")) {
+    const t = raw.trim().replace(/^\$\s+/, "").replace(/^(?:\d+[.)]\s+|[-*+]\s+)/, "").replace(/^`+|`+$/g, "").trim();
+    if (!t || /^(```|~~~)/.test(t)) continue;
+    const clone = /^git\s+clone\s+(?:-\S+\s+)*(\S+)(?:\s+([\w.-]+))?\s*$/.exec(t);
+    if (clone) { if (clone[2]) out.add(clone[2]); afterClone = true; continue; }
+    const create = /^(?:npx\s+(?:--yes\s+)?create-[\w-]+(?:@\S+)?|npm\s+(?:create|init)\s+[\w@/.-]+|yarn\s+create\s+[\w@/.-]+|pnpm\s+create\s+[\w@/.-]+)\s+([\w.-]+)/.exec(t);
+    if (create && !create[1].startsWith("-")) { out.add(create[1]); continue; }
+    if (!COMMAND_LINE.test(t) && !/^cd\s/.test(t)) continue; // prose between the clone and the next command
+    const cd = /^cd\s+([\w.-]+)\s*(?:&&.*)?$/.exec(t);
+    if (afterClone && cd && cd[1] !== "." && cd[1] !== "..") out.add(cd[1]);
+    afterClone = false;
+  }
+  return [...out];
+}
+
+const INSTALL_ONLY = /^(?:npm\s+(?:install|i|ci)|pnpm\s+(?:install|i)|yarn(?:\s+install)?)\s*$/;
+const CD_LINE = /^cd\s+([^\s;&|]+)\s*$/;
+const CD_AND = /^cd\s+([^\s;&|]+)\s*&&\s*([\s\S]+)$/;
+
 /** Turn README `cd` lines into the working folder of the steps after them, so a dropped or separate
- *  `cd client` can no longer make `npm install` run in the repo root. Steps whose command is only `cd X`
- *  are removed; `cd X && cmd` becomes cmd in X; a step the model left at "." takes the folder the README
- *  is in at the line where that command appears. Returns {steps, notes}. */
+ *  `cd client` can no longer make `npm install` run in the repo root. Leading `cd X` lines of a step (one line
+ *  or several, `cd X && cmd` too) become its folder; a `cd` later in a multi-line step moves the folder of the
+ *  steps after it. A step the model left at "." takes the folder the README is in at the line where that command
+ *  appears. With the repo tree known, a `cd` into a folder absent at that commit is kept as a step (it fails
+ *  honestly) and listed in `absent` with the README line, and a bare `npm install` where no package.json exists
+ *  is dropped when a later step installs in a folder that has one. Returns {steps, notes, absent}. */
 export function foldCd(steps, readme, repoName, dirs = null) {
   const lines = String(readme ?? "").split("\n").map((l) => l.trim().replace(/^\$\s+/, "").replace(/^(?:\d+[.)]\s+|[-*+]\s+)/, "").replace(/^`+|`+$/g, ""));
-  const at = readmeCwds(readme, repoName, dirs);
-  const out = [], notes = [];
+  const names = [repoName, ...cloneAliases(readme)];
+  const at = readmeCwds(readme, names, dirs);
+  const out = [], notes = [], absent = [];
+  const quoteOf = (target) => lines.find((l) => new RegExp(`^cd\\s+${target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(l)) ?? `cd ${target}`;
+  const isAbsent = (target) => dirs && /^[\w.-]+(?:\/[\w.-]+)*$/.test(target) && !/^\.\.?$/.test(target);
   let cur = null, used = new Set(); // cur: folder set by a cd step in the plan itself
   for (const s of steps) {
     if (s.kind === "materialize" || s.setup) { out.push(s); continue; }
-    let cmd = String(s.command ?? "");
-    const only = /^\s*cd\s+(\S+)\s*$/.exec(cmd);
-    if (only) {
-      const r = resolveCd(cur ?? (s.cwd && s.cwd !== "." ? s.cwd : "."), only[1], repoName, dirs);
-      if (r) { cur = r; continue; } // the folder now rides on the next steps
-      out.push(s); continue;        // a cd we cannot place stays a step and fails honestly
-    }
     let cwd = s.cwd && s.cwd !== "." ? s.cwd : null;
-    const pre = /^\s*cd\s+([^\s;&|]+)\s*&&\s*([\s\S]+)$/.exec(cmd);
-    if (pre) {
-      const r = resolveCd(cwd ?? cur ?? ".", pre[1], repoName, dirs);
-      if (r) { cwd = r; cmd = pre[2].trim(); }
+    const body = String(s.command ?? "").split("\n");
+    let stuck = false;
+    while (body.length) {
+      const L = body[0].trim().replace(/^\$\s+/, "");
+      if (!L) { body.shift(); continue; }
+      const m = CD_LINE.exec(L) ?? CD_AND.exec(L);
+      if (!m) break;
+      const r = resolveCd(cwd ?? cur ?? ".", m[1], names, dirs);
+      if (!r) {
+        if (isAbsent(m[1])) absent.push({ command: L, dir: m[1], quote: quoteOf(m[1]).slice(0, 200) });
+        stuck = true; break; // a cd we cannot place stays in the step and fails honestly
+      }
+      cwd = r;
+      if (m[2]) { body[0] = m[2].trim(); break; }
+      body.shift();
     }
+    let cmd = body.join("\n").trim();
+    if (!cmd) { if (cwd) cur = cwd; continue; } // the step was only cd lines: the folder rides on the next steps
     if (!cwd && cur) cwd = cur;
-    if (!cwd) {
+    if (!cwd && !stuck) {
       // The README line this command came from: first unused match.
       const fl = firstLine(cmd);
       const i = lines.findIndex((l, k) => !used.has(k) && l === fl);
       if (i >= 0) { used.add(i); if (at[i] !== ".") { cwd = at[i]; notes.push(`README runs '${fl.slice(0, 60)}' inside '${cwd}'`); } }
     }
+    // A `cd` further down a multi-line step moves the folder of the steps after it.
+    let after = cwd ?? ".";
+    for (const l of body.slice(1)) {
+      const m = /^cd\s+([^\s;&|]+)\s*(?:&&.*)?$/.exec(l.trim().replace(/^\$\s+/, ""));
+      if (m) { const r = resolveCd(after, m[1], names, dirs); if (r) after = r; }
+    }
     out.push({ ...s, command: cmd, cwd: cwd ?? s.cwd ?? "." });
-    if (cwd) cur = cwd;
+    if (cwd || after !== ".") cur = after;
   }
-  return { steps: out, notes: [...new Set(notes)].slice(0, 2) };
+  // A bare `npm install` where the tree has no package.json fails with ENOENT before the real install runs.
+  const files = dirs?.files;
+  const kept = files ? out.filter((s, i) => {
+    if (!INSTALL_ONLY.test(String(s.command).trim())) return true;
+    const pj = (d) => files.has(d === "." ? "package.json" : `${d}/package.json`);
+    const d = s.cwd ?? ".";
+    if (pj(d)) return true;
+    const later = out.slice(i + 1).find((x) => INSTALL_ONLY.test(String(x.command).trim()) && pj(x.cwd ?? "."));
+    if (!later) return true;
+    notes.push(`README's '${String(s.command).trim()}' in '${d}' has no package.json there at this commit; skipped (the install in '${later.cwd}' follows)`);
+    return false;
+  }) : out;
+  return { steps: kept, notes: [...new Set(notes)].slice(0, 3), absent: absent.slice(0, 3) };
 }

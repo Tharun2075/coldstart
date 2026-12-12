@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, thirdPartyRedProof, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, thirdPartyRedProof, absentCdProof, verdictOf } from "./validate.ts";
 import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
@@ -127,7 +127,7 @@ export function publicRow(p: any, ahead = 0) {
       line: runnerText(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""))!.trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
       blame: shownBlame(ff, v.outcome), reason: runnerText(ff.reason, 200),
       evidence_quoted: Array.isArray(ff.evidence) && ff.evidence.length > 0,
-      ...(v.outcome === "readme_problem" ? { evidence: evidenceLines(ff.evidence), red_proof: thirdPartyRedProof(p) } : {}) } : null,
+      ...(v.outcome === "readme_problem" ? { evidence: evidenceLines(ff.evidence), red_proof: thirdPartyRedProof(p) || absentCdProof(p) } : {}) } : null,
     steps: (p.steps ?? []).map((s: any) => ({ command: scrubbed(s.command, 300), status: s.status ?? "pending" })),
     commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
     provider: p.extraction?.provider ?? null, has_screenshot: !!p.final_screenshot, updated_at: p.updated_at,
