@@ -1,0 +1,81 @@
+// P17: runner fixes from the fresh-30 holdout, on synthetic commands, logs and trees only.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { adaptCommand, missingServerStep, readmeServerLine, retryFor, windowsLine } from "../runner/adapt.mjs";
+import { detectStandard, startScript } from "../runner/infer.mjs";
+import { installOnly } from "../runner/extract.mjs";
+import { cloneAliases } from "../runner/cdfold.mjs";
+
+const SERVER_RE = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview)\b|manage\.py\s+runserver/;
+
+test("Windows lines become Linux lines; npm and pip lines are left alone", () => {
+  assert.equal(windowsLine("py -3.11 -m venv .venv"), "python3 -m venv .venv");
+  assert.equal(windowsLine(".\\.venv\\Scripts\\Activate.ps1"), ". .venv/bin/activate");
+  assert.equal(windowsLine("venv\\Scripts\\activate"), ". venv/bin/activate");
+  assert.equal(windowsLine("copy .env.example .env"), "cp .env.example .env");
+  assert.equal(windowsLine("python backend\\app.py"), "python backend/app.py");
+  assert.equal(windowsLine("npm install"), "npm install");
+  assert.equal(windowsLine("pip install -r requirements.txt"), "pip install -r requirements.txt");
+  const a = adaptCommand("py -3.11 -m venv .venv");
+  assert.equal(a.command, "python3 -m venv .venv");
+  assert.match(a.notes.join(" "), /Windows/);
+});
+
+test("npm ci with a stale lock file is retried as npm install", () => {
+  const r = retryFor("npm ci", 'npm error code EUSAGE\nnpm error Run "npm help ci" for more info');
+  assert.equal(r.command, "npm install");
+});
+
+test("nodemon Permission denied gets chmod on the bin folder", () => {
+  const r = retryFor("npm run dev", "sh: 1: nodemon: Permission denied");
+  assert.match(r.command, /^chmod \+x node_modules\/\.bin\/\*/);
+});
+
+test("OpenSSL 3 failure from webpack 4 / old CRA retries with the legacy provider", () => {
+  const r = retryFor("npm start", "Error: error:0308010C:digital envelope routines::unsupported");
+  assert.match(r.command, /NODE_OPTIONS=--openssl-legacy-provider/);
+  assert.equal(retryFor(r.command, "Error: error:0308010C:digital envelope routines::unsupported"), null);
+});
+
+test("next start without a build retries with dev only when a dev script exists", () => {
+  const log = "Error: Could not find a production build in the '.next' directory. Try building your app with 'next build'";
+  assert.equal(retryFor("npm start", log, { hasDev: true }).command, "npm run dev");
+  assert.equal(retryFor("npm start", log, { hasDev: false }), null);
+});
+
+test("dev is preferred over a production-only start script", () => {
+  assert.equal(startScript({ start: "next start", dev: "next dev" }), "dev");
+  assert.equal(startScript({ start: "react-scripts start", dev: "vite" }), "start");
+  assert.equal(startScript({ dev: "vite" }), "dev");
+});
+
+test("README lines with headings or trailing comments still count as the start line", () => {
+  const isS = (c) => SERVER_RE.test(c);
+  assert.equal(readmeServerLine("```\nnpm run dev     # Vite dev server\n```", isS), "npm run dev");
+  assert.equal(readmeServerLine("#### `npm start`", isS), "npm start");
+  const a = missingServerStep([{ command: "npm install" }], "VITE_KEY=x\n```\nnpm run dev  # Vite\n```", isS, ["VITE_KEY"], () => "5173");
+  assert.equal(a?.step.command, "npm run dev");
+});
+
+test("install-only plans are detected; plans with a run line are not", () => {
+  const isS = (c) => SERVER_RE.test(c);
+  assert.equal(installOnly([{ command: "npm install" }], isS), true);
+  assert.equal(installOnly([{ command: "pip install -r requirements.txt" }], isS), true);
+  assert.equal(installOnly([{ command: "npm install" }, { command: "npm start" }], isS), false);
+  assert.equal(installOnly([{ command: "pip install flask" }, { command: "python app.py" }], isS), false);
+  assert.equal(installOnly([{ command: "git clone x" }], isS), false);
+});
+
+test("the standard start for an install-only node repo is a server step", async () => {
+  const files = new Set(["package.json"]);
+  const std = await detectStandard({ files, read: async () => JSON.stringify({ scripts: { start: "next start", dev: "next dev" }, dependencies: { next: "14" } }) });
+  const srv = (std?.steps ?? []).filter((s) => s.kind === "server");
+  assert.equal(srv.length, 1);
+  assert.match(srv[0].command, /dev/);
+  assert.equal(srv[0].inferred, true);
+});
+
+test("a cd after a bare repo URL and 'Navigate to the project directory' is the clone folder", () => {
+  const md = "git clone https://github.com/a/WeatherDashBoard\n\nNavigate to the project directory\n\ncd weather-dashboard\n";
+  assert.ok(cloneAliases(md).includes("weather-dashboard"));
+});

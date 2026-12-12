@@ -15,7 +15,7 @@ import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } 
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 import { COMMAND_LINE, foldCd, hasCommandLines, uniqueFileCd } from "./cdfold.mjs";
 import { detectStandard, inferredNote } from "./infer.mjs";
-import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin, requiresPythonOf } from "./adapt.mjs";
+import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin, readmeServerLine, requiresPythonOf } from "./adapt.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -170,6 +170,14 @@ export async function runChain(chain, log = () => {}) {
   return empty ? { ...empty, attempts } : { name: null, r: null, attempts };
 }
 
+/** P17 fix 1: steps that install but never run anything: some install step, no server, no run-like command. */
+const INSTALL_RE = /\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|add)\b|^\s*(?:yarn|pnpm|bun)\s*$|\bpip3?\s+install\b|\bpoetry\s+install\b|\buv\s+(?:sync|pip\s+install)\b|\bpipenv\s+install\b|\bgo\s+mod\s+(?:download|tidy)\b/m;
+const RUNLIKE_RE = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:start|dev|serve)\b|\bpython3?\s+\S+\.py\b|\bmanage\.py\s+runserver\b|\b(?:streamlit|uvicorn|flask|gunicorn|node|nodemon|deno|go\s+run|cargo\s+run|docker(?:-compose|\s+compose)?)\b/;
+export function installOnly(steps, isServer) {
+  const cmds = steps.map((s) => String(s.command ?? ""));
+  if (steps.some((s) => s.kind === "server") || cmds.some((c) => isServer(c) || RUNLIKE_RE.test(c))) return false;
+  return cmds.some((c) => INSTALL_RE.test(c));
+}
 const SERVER_RE = /\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|preview)\b|^\s*(npx\s+)?(vite|next\s+dev|serve)\b|http\.server|flask\s+run|uvicorn\b|manage\.py\s+runserver|streamlit\s+run|gunicorn\b/;
 
 export function guessPort(readme, cmd) {
@@ -247,7 +255,7 @@ export function reusablePlan(e) {
   return e;
 }
 
-export const PLAN_RULES = "p13-adapt"; // bump when a plan post-processing rule changes what a cached plan means
+export const PLAN_RULES = "p17"; // bump when a plan post-processing rule changes what a cached plan means
 export const stepsHash = (steps) => createHash("sha256").update(JSON.stringify((steps ?? []).map((s) => [s.kind, s.command, s.cwd]))).digest("hex");
 
 /** Every folder of the repo at this commit (git tree API), or null when unknown (then cd folding is skipped). */
@@ -436,6 +444,24 @@ async function main() {
         ? { title: c, command: c, cwd: ".", kind: "server", ready_url: `http://127.0.0.1:${guessPort(readme, c)}/` }
         : { title: c, command: c, cwd: "." })).steps;
       if (v.length) { plan.steps = v; adaptNotes.unshift("read commands written inline in the README's text"); }
+    }
+    // P17 fix 1: the README installs but never starts the app: append the standard start step from the project's
+    // own files. Only its server step is added and marked inferred, so a failure there never blames the README.
+    if (plan.steps.length && !plan.shield_block && dirs?.files && installOnly(plan.steps, (c) => SERVER_RE.test(c))) {
+      // The README's own start line (a heading, a commented line the model dropped) wins over a standard guess;
+      // it runs where the last install ran.
+      const own = readmeServerLine(readme, (c) => SERVER_RE.test(c));
+      const cwd = plan.steps.at(-1)?.cwd ?? ".";
+      const std = own ? null : await detectStandard({ files: dirs.files, read: raw });
+      const add = own
+        ? validateSteps([{ title: "Start the app (README)", command: own, cwd, kind: "server", ready_url: `http://127.0.0.1:${guessPort(readme, own)}/`, timeout_seconds: 300, capture_screenshot: true }]).steps
+        : validateSteps((std?.steps ?? []).filter((s) => s.kind === "server")).steps.map((s) => ({ ...s, inferred: true }));
+      if (add.length) {
+        plan.steps = [...plan.steps, ...add];
+        adaptNotes.push(own ? `the plan dropped the README's start line '${own}'; put it back`
+          : `README installs but never starts the app; added the standard start '${add[0].command}' from ${std.from}`);
+        log(`appended start: ${add[0].command}`);
+      }
     }
     // P14 fix 1: last of the step insertions, so the install lands right before the run line, after every cd,
     // clone-in-place or added server step, in the folder the shell is really in there.

@@ -51,11 +51,20 @@ export function nodePort(script) {
   return 3000;
 }
 
+/** P17 fix 2: the script that starts the app from a fresh clone. "start" unless it serves a production build
+ *  that nothing has made yet (next start, vite preview, serve -s build, node dist/...) and a "dev" script exists. */
+const PROD_START = /\bnext\s+start\b|\bvite\s+preview\b|\bserve\s+(?:-s\s+)?(?:build|dist|out)\b|\bnode\s+(?:\.\/)?(?:dist|build)\/|\bnuxt\s+start\b|\bremix-serve\b|\bastro\s+preview\b/;
+export function startScript(scripts = {}) {
+  const ok = (k) => typeof scripts[k] === "string" && scripts[k].trim();
+  if (ok("start") && ok("dev") && PROD_START.test(scripts.start)) return "dev";
+  return ["start", "dev", "serve"].find(ok);
+}
+
 function nodePlan(dir, pkgText, files) {
   let pkg;
   try { pkg = JSON.parse(pkgText); } catch { return null; }
   const scripts = pkg && typeof pkg.scripts === "object" && pkg.scripts ? pkg.scripts : {};
-  const name = ["start", "dev", "serve"].find((k) => typeof scripts[k] === "string" && scripts[k].trim());
+  const name = startScript(scripts);
   if (!name) return null;
   const has = (f) => files.has(join(dir, f));
   const pm = has("pnpm-lock.yaml") ? "pnpm" : has("yarn.lock") ? "yarn" : (has("bun.lockb") || has("bun.lock")) ? "bun" : "npm";

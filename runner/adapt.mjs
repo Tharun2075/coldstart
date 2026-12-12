@@ -19,12 +19,34 @@ export function adaptCommand(cmd) {
     const apt = /^sudo\s+apt(?:-get)?\s+(?:install\s+(?:-y\s+)?((?:[\w.+-]+\s*)+?)(?:\s+-y)?|update(?:\s+-y)?)\s*$/.exec(t);
     if (apt && (!apt[1] || apt[1].trim().split(/\s+/).every((p) => HAVE.has(p)))) { notes.push(`skipped '${t.slice(0, 60)}': the runner already has it`); continue; }
     if (/^nvm\s+(?:install|use)\b/.test(t)) { notes.push(`used the runner's Node instead of '${t.slice(0, 60)}'`); continue; }
+    const win = windowsLine(line);
+    if (win !== line) { notes.push(`rewrote the Windows command '${t.slice(0, 60)}' for Linux`); line = win; }
     if (SUDO_TOOL.test(line)) { SUDO_TOOL.lastIndex = 0; line = line.replace(SUDO_TOOL, "$1"); notes.push(`dropped 'sudo' from '${t.slice(0, 60)}'`); }
     SUDO_TOOL.lastIndex = 0;
     out.push(line);
   }
   const command = out.join("\n").trim() || "true";
   return { command: notes.length ? command : String(cmd ?? ""), notes };
+}
+
+/** P17 fix 4: one Windows README line -> its Linux form (py launcher, venv activate, copy, backslash paths).
+ *  Other lines come back unchanged. */
+export function windowsLine(line) {
+  let l = String(line ?? "");
+  const lead = /^\s*/.exec(l)[0];
+  let t = l.slice(lead.length);
+  const act = /^(?:\.\\|\.\/)?(?:source\s+|\.\s+)?((?:\.\\|\.\/)?[\w.-]+)[\\/]Scripts[\\/](?:activate(?:\.bat|\.ps1)?|Activate\.ps1)\s*$/i.exec(t)
+    ?? /^(?:source\s+|\.\s+)?((?:\.\\|\.\/)?[\w.-]+)[\\/]Scripts[\\/](?:activate(?:\.bat|\.ps1)?|Activate\.ps1)\s*$/i.exec(t);
+  if (act) return `${lead}. ${act[1].replace(/^\.[\\/]/, "")}/bin/activate`;
+  let changed = false;
+  t = t.replace(/^py(?:\s+-3(?:\.\d+)?)?(?=\s)/, () => { changed = true; return "python3"; });
+  const cp = /^copy\s+(\S+)\s+(\S+)\s*$/i.exec(t);
+  if (cp) { t = `cp ${cp[1]} ${cp[2]}`; changed = true; }
+  if (changed || /^(?:python3?|cp|cd|node|pip3?)\s/.test(t)) {
+    const slashed = t.replace(/(\S)\\(?=[\w.-])/g, "$1/").replace(/(^|\s)\.\\(?=[\w.-])/g, "$1./");
+    if (slashed !== t) { t = slashed; changed = true; }
+  }
+  return changed ? lead + t : l;
 }
 
 /** Exact pnpm version a package.json "packageManager" field pins ("pnpm@8.15.4+sha512..." -> "8.15.4"), else null. */
@@ -48,6 +70,14 @@ export function retryFor(cmd, logText, ctx = {}) {
     return { command: c.replace(/(^|[\s;&|(])pnpm(?=\s)/g, `$1npx -y pnpm@${pin}`), note: `corepack failed; used pnpm ${pin}, the version the repo pins` };
   if (/ERR_PNPM_IGNORED_BUILDS/.test(l) && /(^|[\s;&|])pnpm\s/.test(c) && !/pnpm@9/.test(c))
     return { command: c.replace(/(^|[\s;&|])pnpm(?=\s)/g, "$1npx -y pnpm@9"), note: "used pnpm 9 after pnpm 10 blocked build scripts" };
+  if (/\bnpm\s+ci\b/.test(c) && /can only install packages when your package\.json and package-lock|npm ci[^\n]*(?:requires|without) an existing|EUSAGE|Run "npm help ci"|Invalid: lock file|lock file's [^\n]* does not satisfy|Missing: [^\n]* from lock file/i.test(l))
+    return { command: c.replace(/\bnpm\s+ci\b/g, "npm install"), note: "used 'npm install' after 'npm ci' refused a missing or out-of-date package-lock.json" };
+  if (/node_modules\/\.bin\/[\w.-]+:\s*Permission denied|sh: 1: [\w.-]+: Permission denied/.test(l) && !/chmod \+x node_modules\/\.bin/.test(c))
+    return { command: `chmod +x node_modules/.bin/* 2>/dev/null; ${c}`, note: "made the tools in node_modules/.bin runnable after 'Permission denied' (the repo committed them without the run bit)" };
+  if (/ERR_OSSL_EVP_UNSUPPORTED|digital envelope routines::unsupported/.test(l) && !/openssl-legacy-provider/.test(c))
+    return { command: `export NODE_OPTIONS=--openssl-legacy-provider\n${c}`, note: "set NODE_OPTIONS=--openssl-legacy-provider: this older webpack/react-scripts needs the OpenSSL 1 hash that new Node removed" };
+  if (/Could not find a production build|Run `?next build`? before|no such file or directory[^\n]*\b(?:dist|build)\b/i.test(l) && /\b(?:npm|yarn|pnpm)\s+(?:run\s+)?start\b/.test(c) && ctx.hasDev)
+    return { command: c.replace(/\b(npm|yarn|pnpm)\s+(?:run\s+)?start\b/, (_, pm) => pm === "npm" ? "npm run dev" : `${pm} dev`), note: "ran the dev script after 'start' needed a production build that the README never makes" };
   if (/No module named '?distutils'?/.test(l))
     return { command: c, venvPython: "3.11", note: "used Python 3.11 after Python 3.12 lacked distutils" };
   return null;
@@ -202,7 +232,12 @@ export const publicOnlySecrets = (names) => Array.isArray(names) && names.length
 /** Key names a README assigns (`NAME=value` lines). */
 export const readmeKeys = (md) => [...new Set([...String(md ?? "").matchAll(/^\s*(?:export\s+)?([A-Z][A-Z0-9_]{2,})\s*=/gm)].map((m) => m[1]))];
 
-const strip = (l) => l.trim().replace(/^(?:\d+[.)]\s+|[-*+]\s+)/, "").replace(/^\$\s+/, "").replace(/^`+|`+$/g, "").trim();
+// P17: also drops markdown headings ("#### `npm start`") and trailing shell comments ("npm run dev  # Vite dev server").
+const strip = (l) => l.trim().replace(/^#{1,6}\s+/, "").replace(/^(?:\d+[.)]\s+|[-*+]\s+)/, "").replace(/^\$\s+/, "").replace(/^`+|`+$/g, "").replace(/\s+#\s.*$/, "").trim();
+
+/** The README's own dev-server line, cleaned of list marks, headings, backticks and trailing comments. */
+export const readmeServerLine = (readme, isServer) =>
+  String(readme ?? "").split("\n").map(strip).find((l) => l.length < 120 && isServer(l) && !/[|<>]/.test(l)) ?? null;
 
 /** The plan lost the README's dev-server line (the model treated public keys as a blocking secret): put it back
  *  as a server step with placeholder public keys. Only when every missing key is public. */
@@ -210,7 +245,7 @@ export function missingServerStep(steps, readme, isServer, secretsNeeded, portOf
   if (steps.some((s) => s.kind === "server" || isServer(String(s.command ?? "")))) return null;
   const keys = Array.isArray(secretsNeeded) && secretsNeeded.length ? secretsNeeded : readmeKeys(readme);
   if (!publicOnlySecrets(keys)) return null;
-  const line = String(readme ?? "").split("\n").map(strip).find((l) => l.length < 120 && isServer(l) && !/[|<>]/.test(l));
+  const line = readmeServerLine(readme, isServer);
   if (!line) return null;
   return {
     step: { title: "Start the dev server (README)", command: line, cwd: ".", kind: "server", ready_url: `http://127.0.0.1:${portOf(line)}/`, timeout_seconds: 300, capture_screenshot: true },

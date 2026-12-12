@@ -319,12 +319,17 @@ async function main() {
       s.log_tail = tail(r.out);
       if (s.status !== "passed") failed = true;
     } else if (s.kind === "server") {
-      const run = runAs(guardCd(adapted(s)), cwd, limit, { background: true, venv });
-      let exited = null;
+      // P17 fix 5: a server that exits at once on a known runner mismatch (OpenSSL 3, .bin not executable, start
+      // without a build) gets ONE retry with the fixed command, the same rules as a command step.
+      let run, exited, urls, ready, readyAt, logPort, seen, retried = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+      const cmd = retried ? retried.command : adapted(s);
+      run = runAs(guardCd(cmd), cwd, limit, { background: true, venv });
+      exited = null;
       run.done.then((r) => { exited = r; });
-      let urls = loopbackVariants(s.ready_url);
-      let ready = null, readyAt = null, logPort = null;
-      const seen = {};
+      urls = loopbackVariants(s.ready_url);
+      ready = null; readyAt = null; logPort = null;
+      seen = {};
       while (!ready && exited === null && Date.now() < serverDeadline(t0, limit, readyAt, remaining)) {
         await sleep(1000);
         if (readyAt === null) {
@@ -340,6 +345,21 @@ async function main() {
           const extra = listeningPorts().filter((p) => !urls.some((u) => new URL(u).port === String(p)));
           if (extra.length) { log(`  step is listening on port ${extra.join(", ")}`); urls = [...urls, ...extra.flatMap((p) => portVariants(s.ready_url, p))]; ready = await probe(urls, seen); }
         }
+      }
+      if (ready || !exited || exited.code === 0 || retried || seen.error) break;
+      const outText = stripMark(run.output());
+      let hasDev = false;
+      if (/Could not find a production build|next build|no such file or directory/i.test(outText)) {
+        const pj = runAs("grep -cE '\"dev\"[[:space:]]*:' package.json", cwd, 10000);
+        await pj.done;
+        hasDev = /^[1-9]/.test(stripMark(pj.output()).trim());
+      }
+      retried = retryFor(cmd, outText, { hasDev });
+      if (!retried || remaining - (Date.now() - t0) < 30000) break;
+      killAll();
+      await sleep(500);
+      log(`  retry: ${retried.note}`);
+      note(retried.note);
       }
       s.duration_ms = Date.now() - t0;
       if (ready) {
@@ -363,7 +383,8 @@ async function main() {
       await sleep(500);
       const readyNote = readyAt === null ? "" : `[coldstart] the server log printed a ready line${logPort ? ` naming port ${logPort}` : ""}; probing ran up to ${READY_GRACE_MS / 1000} s more and ${ready ? "the page answered" : "no page answered"}\n`;
       const errNote = !ready && s.http_status ? `[coldstart] server answered HTTP ${s.http_status} at ${s.ready_url_hit}\n` : "";
-      s.log_tail = readyNote + errNote + tail(stripMark(run.output()));
+      const retryNote = retried ? `[coldstart] first try failed; ${retried.note}\n` : "";
+      s.log_tail = retryNote + readyNote + errNote + tail(stripMark(run.output()));
     } else {
       const run = runAs(guardCd(adapted(s)), cwd, limit, { venv });
       // P11: a command that starts an app is a server we did not know about: find its port and probe it.
