@@ -143,11 +143,13 @@ export function serverDeadline(t0, limit, readyAt, remaining) {
   return readyAt === null ? base : Math.min(Math.max(base, readyAt + READY_GRACE_MS), t0 + remaining);
 }
 
-async function probe(urls) {
+/** `seen.error` keeps the last HTTP >= 500 answer: a server that answers 500 until the deadline is an app error, not a time limit. */
+export async function probe(urls, seen = {}) {
   for (const u of urls) {
     try {
       const r = await fetch(u, { signal: AbortSignal.timeout(3000), redirect: "manual" });
       if (r.status < 500) return { url: u, status: r.status };
+      seen.error = { url: u, status: r.status };
     } catch { /* not up yet */ }
   }
   return null;
@@ -238,6 +240,7 @@ async function main() {
       run.done.then((r) => { exited = r; });
       let urls = loopbackVariants(s.ready_url);
       let ready = null, readyAt = null, logPort = null;
+      const seen = {};
       while (!ready && exited === null && Date.now() < serverDeadline(t0, limit, readyAt, remaining)) {
         await sleep(1000);
         if (readyAt === null) {
@@ -248,7 +251,7 @@ async function main() {
             log(`  server log says ready${logPort ? ` on port ${logPort}` : ""}; probing up to ${READY_GRACE_MS / 1000} s more`);
           }
         }
-        ready = await probe(urls);
+        ready = await probe(urls, seen);
       }
       s.duration_ms = Date.now() - t0;
       if (ready) {
@@ -258,6 +261,11 @@ async function main() {
         s.screenshot = await screenshot(ready.url);
         if (!s.screenshot) s.screenshot_unavailable = true;
         result.final_screenshot = s.screenshot ?? null;
+      } else if (seen.error && !exited) {
+        // The server was up and answered, but only with HTTP >= 500 until the deadline: report what it said.
+        s.status = "failed"; s.exit_code = null; s.http_status = seen.error.status; s.ready_url_hit = seen.error.url;
+        log(`  server answered HTTP ${seen.error.status} at ${seen.error.url} (never a page below 500)`);
+        failed = true;
       } else {
         s.status = exited ? "failed" : "timed_out";
         s.exit_code = exited ? exited.code : null;
@@ -266,7 +274,8 @@ async function main() {
       killAll();
       await sleep(500);
       const readyNote = readyAt === null ? "" : `[coldstart] the server log printed a ready line${logPort ? ` naming port ${logPort}` : ""}; probing ran up to ${READY_GRACE_MS / 1000} s more and ${ready ? "the page answered" : "no page answered"}\n`;
-      s.log_tail = readyNote + tail(stripMark(run.output()));
+      const errNote = !ready && s.http_status ? `[coldstart] server answered HTTP ${s.http_status} at ${s.ready_url_hit}\n` : "";
+      s.log_tail = readyNote + errNote + tail(stripMark(run.output()));
     } else {
       const run = runAs(guardCd(s.command), cwd, limit, { venv });
       const r = await run.done;

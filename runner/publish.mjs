@@ -24,6 +24,9 @@ export function probed(p, r) {
   } catch { return false; }
 }
 
+/** A failed server step that the probe saw answering HTTP 5xx on the planned loopback URL (kept so the card can say so). */
+export const serverError = (p, r, status) => status === "failed" && probed(p, r) && r.http_status >= 500;
+
 /** readmeBuf: the README bytes GitHub serves at plan.sha (fetched here); a materialize step whose recorded byte range
  *  no longer hashes to its sha256 is not counted as passed. null = could not fetch, the extract job's check stands. */
 export function buildFinal(plan, result, env = {}, readmeBuf = null) {
@@ -53,8 +56,8 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
       screenshot: typeof r.screenshot === "string" && JPEG.test(r.screenshot) ? r.screenshot : null,
       suggestion: typeof r.suggestion === "string" ? r.suggestion.slice(0, 300) : null,
       ran_in: typeof r.ran_in === "string" && /^[~/][\w./@+-]*$/.test(r.ran_in) ? r.ran_in.slice(0, 200) : null,
-      http_status: p.kind === "server" && status === "passed" && Number.isInteger(r.http_status) ? r.http_status : null,
-      ready_url_hit: p.kind === "server" && status === "passed" && typeof r.ready_url_hit === "string" ? r.ready_url_hit.slice(0, 200) : null,
+      http_status: p.kind === "server" && (status === "passed" || serverError(p, r, status)) && Number.isInteger(r.http_status) ? r.http_status : null,
+      ready_url_hit: p.kind === "server" && (status === "passed" || serverError(p, r, status)) && typeof r.ready_url_hit === "string" ? r.ready_url_hit.slice(0, 200) : null,
     };
   });
   let status, error = null;

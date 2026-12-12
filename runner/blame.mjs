@@ -146,6 +146,8 @@ function decideBlameCore(step, ctx) {
     return { blame: "environment", reason: "a ColdStart setup step (not from the README) failed: our runner's fault, not the README's" };
   if (step?.kind === "materialize")
     return { blame: "environment", reason: "our runner could not write the README's example file (see the step log)" };
+  if (step?.kind === "server" && step?.status === "failed" && step?.http_status >= 500)
+    return { blame: "environment", reason: `the server answered HTTP ${step.http_status} at ${step.ready_url_hit || step.ready_url}: the app started but errored; not proven to be the README's fault` };
   if (step?.status === "timed_out")
     return { blame: "environment", reason: "our runner could not finish the step within our 120-second limit" };
   if (step?.status === "interrupted")

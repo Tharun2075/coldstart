@@ -254,6 +254,11 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   }
   if (st === "incomplete" && p.error === SHIELD_REASON)
     return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: SHIELD_REASON };
+  // The app's server was up but answered only HTTP >= 500: say what it answered, never "time limit". Grey, because an
+  // app error after the README's steps ran is not proven to be the README's fault.
+  const srvErr = st === "failed" ? (p.steps ?? []).find((x: any) => x?.kind === "server" && x?.status === "failed" && Number.isInteger(x?.http_status) && x.http_status >= 500) : null;
+  if (srvErr) return { outcome: "not_verified", started_cold: "unknown", proof: null,
+    reason: `server answered HTTP ${srvErr.http_status} at ${srvErr.ready_url_hit || srvErr.ready_url || "the local URL"}: the app started but errored; not proven to be the README's fault` };
   const b = st === "failed" ? blameOf(p.first_failure) : null;
   // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
   // On any failed run an incomplete coverage result is grey not_verified (it never touches a passing run).

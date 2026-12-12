@@ -157,7 +157,7 @@ function stepItem(s, i) {
   const facts = [];
   if (s.exit_code != null) facts.push(`exit ${s.exit_code}`);
   if (s.duration_ms != null) facts.push(secs(s.duration_ms));
-  if (s.kind === "server") facts.push(s.status === "passed" ? (s.http_status ? `server answered HTTP ${s.http_status} at ${s.ready_url_hit || s.ready_url}` : `server answered on ${s.ready_url}`) : `server, expected on ${s.ready_url}`);
+  if (s.kind === "server") facts.push(s.status === "passed" ? (s.http_status ? `server answered HTTP ${s.http_status} at ${s.ready_url_hit || s.ready_url}` : `server answered on ${s.ready_url}`) : s.http_status ? `server answered HTTP ${s.http_status} at ${s.ready_url_hit || s.ready_url}` : `server, expected on ${s.ready_url}`);
   if (s.kind === "materialize" && s.file) {
     const f = s.file, where = `README lines ${f.lines[0]}–${f.lines[1]} (sha256 ${f.sha256.slice(0, 12)})`;
     facts.push(s.status === "passed" ? `wrote ${f.path} from ${where}` : `${s.status === "failed" ? "could not write" : "will write"} ${f.path} from ${where}`);
