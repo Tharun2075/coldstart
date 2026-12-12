@@ -133,7 +133,11 @@ jobs:
         with:
           python-version: "3.12"
       - uses: oven-sh/setup-bun@v2
+        with:
+          no-cache: true
       - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
       - name: Prepare isolated user and screenshot tool (before any target code)
         run: |
           sudo useradd --create-home --shell /bin/bash coldstart

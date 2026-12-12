@@ -184,3 +184,8 @@ test("workflow: publish waits for the container job and pins plan and result", (
   for (const f of ["coldstart-run.yml", "test.yml"])
     assert.ok(!/^\s*cache:/m.test(readFileSync(new URL(`../.github/workflows/${f}`, import.meta.url), "utf8")), `${f}: no shared Actions cache`);
 });
+
+test("workflow: setup actions with default-on caches have them off (a root job could poison a shared cache)", () => {
+  if (/setup-uv@/.test(YML)) assert.match(YML, /setup-uv@[^\n]*\n\s+with:\n(\s+[\w-]+: [^\n]*\n)*?\s+enable-cache: false/);
+  if (/setup-bun@/.test(YML)) assert.match(YML, /setup-bun@[^\n]*\n\s+with:\n(\s+[\w-]+: [^\n]*\n)*?\s+no-cache: true/);
+});
