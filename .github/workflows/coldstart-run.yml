@@ -224,20 +224,24 @@ jobs:
           EXECUTE_RESULT: ${{ needs.execute.result }}
           PLAN_SHA256: ${{ needs.extract.outputs.plan_sha256 }}
           RESULT_SHA256: ${{ needs.execute.outputs.result_sha256 }}
+          CONTAINER_SHA256: ${{ needs.container.outputs.container_sha256 }}
           GITHUB_TOKEN: ${{ github.token }}
         # container/container.json is UNTRUSTED (repo code ran with Docker = root on that VM): publish reads it
         # only through runner/container.mjs validateContainer (8 KB cap, exact keys, ranges, plain text).
         run: node runner/publish.mjs plan/plan.json result/result.json container/container.json
 
   # P14: repositories whose only way to start is a Dockerfile or a compose file. Docker = root on this VM, so
-  # this job holds nothing worth stealing: no permissions, no secrets, no OIDC, no HMAC, no outputs. Its one
-  # artifact is untrusted data that publish validates; the plan it reads is checked against extract's pin.
+  # this job holds nothing worth stealing: no permissions, no secrets, no OIDC, no HMAC. Its one artifact is
+  # untrusted data that publish validates and (P15) reads only if it matches the container_sha256 output; the
+  # plan it reads is checked against extract's pin. The compose allowlist keeps repo code off the host itself.
   container:
     needs: extract
     if: needs.extract.outputs.container == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions: {}
+    outputs:
+      container_sha256: ${{ steps.pin.outputs.container_sha256 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -259,6 +263,12 @@ jobs:
         if: always()
         timeout-minutes: 1
         run: docker rm -f $(docker ps -aq) 2>/dev/null || true
+      - name: Pin the container result by sha256
+        id: pin
+        if: always()
+        run: |
+          f="$RUNNER_TEMP/cs-container/container.json"
+          if [ -f "$f" ]; then echo "container_sha256=$(sha256sum "$f" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

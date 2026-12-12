@@ -159,9 +159,15 @@ export function applyContainer(body, c, plannedCount) {
   return body;
 }
 
-/** The container artifact as text, only if small; validateContainer does the rest. */
-export function containerArtifact(path, plan) {
-  try { return path && statSync(path).size <= MAX_ARTIFACT ? validateContainer(readFileSync(path, "utf8"), plan) : null; } catch { return null; }
+/** The container artifact as text, only if small and (P15) its sha256 equals the container job's output `want`
+ *  (undefined = local use, no pin); validateContainer does the rest. Empty or wrong pin = no artifact. */
+export function containerArtifact(path, plan, want) {
+  try {
+    if (!path || statSync(path).size > MAX_ARTIFACT) return null;
+    const buf = readFileSync(path);
+    if (want !== undefined && (!/^[0-9a-f]{64}$/.test(String(want)) || createHash("sha256").update(buf).digest("hex") !== want)) return null;
+    return validateContainer(buf.toString("utf8"), plan);
+  } catch { return null; }
 }
 
 /** W3 run manifest: sha256 of the README GitHub serves at the extracted SHA (the same API and ref the
@@ -205,7 +211,7 @@ async function send(body) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const readmeBuf = await readmeBytes(plan);
-  const container = containerArtifact(containerPath, plan);
+  const container = containerArtifact(containerPath, plan, process.env.CONTAINER_SHA256);
   if (container) log(`container ${container.source} ${container.file}: ${container.started ? `HTTP ${container.http_status}` : "did not start"}`);
   const body = buildFinal(plan, result, process.env, readmeBuf, container);
   body.readme_sha256 = readmeBuf ? createHash("sha256").update(readmeBuf).digest("hex") : null;
