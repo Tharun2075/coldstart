@@ -40,6 +40,8 @@ const GIN_MAIN = 'package main\n\nimport (\n  "net/http"\n  "github.com/gin-goni
 test("library (Go): manifest parsing", () => {
   assert.equal(goModule("// x\nmodule github.com/gin-gonic/gin\n\ngo 1.23\n"), "github.com/gin-gonic/gin");
   assert.equal(goModule(""), null);
+  assert.equal(goModule("module x;rm${IFS}-rf\n"), null);
+  assert.equal(goModule("module `id`\n"), null);
   assert.equal(pyName('[build-system]\nrequires = ["flit_core"]\n\n[project]\nname = "Flask"\nversion = "3.1"\n'), "flask");
   assert.equal(pyName('[tool.poetry]\nname = "x"\n'), null);
 });

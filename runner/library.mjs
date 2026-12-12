@@ -51,7 +51,11 @@ export function applyCloneTarget(steps, readme, owner, name) {
 }
 
 /** go.mod text -> module path; pyproject.toml text -> [project] name (import form). */
-export function goModule(gomod) { return /^\s*module\s+(\S+)/m.exec(String(gomod ?? ""))?.[1] ?? null; }
+// Module path is repo text pasted into a shell line: only Go module path characters are accepted.
+export function goModule(gomod) {
+  const m = /^\s*module\s+(\S+)/m.exec(String(gomod ?? ""))?.[1] ?? null;
+  return m && /^[A-Za-z0-9][A-Za-z0-9._~\/-]{0,200}$/.test(m) ? m : null;
+}
 export function pyName(pyproject) {
   const sec = /^\[project\]\s*$([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(String(pyproject ?? ""))?.[1] ?? "";
   const n = /^\s*name\s*=\s*["']([A-Za-z0-9][\w.-]*)["']/m.exec(sec)?.[1];
