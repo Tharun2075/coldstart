@@ -224,15 +224,17 @@ because Prune's edge firewall blocked the coverage call. Prune's own dashboard (
 
 ## Tried on real hackathon submissions
 
-We ran 10 past HackOdisha project repos as one batch: https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti
+We ran 10 past HackOdisha project repos as one batch: https://coldstart.picchess.workers.dev/b/b79akaap39cay
 
 - **Decided: 3** (all started: the README's commands brought the app up and it answered HTTP 200).
 - **README problem: 0.**
 - **Grey: 7**, each with its reason on the card:
-  - 2 blamed on our runner: a Next.js app logged "Ready" but our probe timed out, and our plan missed a README `pip install` line.
-  - 5 not verified: three need a database, MetaMask or Supabase we do not provide; one has an npm dependency clash; one README runs `npm install` where the repo has no package.json.
+  - 1 blamed on our runner: a Next.js app; our probe now reaches it on the port its log prints, but the app answers HTTP 500 to `/`, so the card shows our 120-second step limit instead of naming the 500. Grey, not counted against the repo.
+  - 6 not verified: two need a database and one needs MetaMask (the card says "needs a database / secret keys the README lists; a judge would need them too", or the same for an outside account); one has an npm dependency clash; one README step exits with code 254; one now runs its README `pip install` line, then stops on a hard-coded macOS font path (`/System/Library/Fonts/Supplemental/Georgia.ttf`) that a Linux machine does not have.
 
-Every grey card was read against its log by hand before this count was written. Hand-checking also exposed one runner fault, now fixed: when a multi-line step had a `cd` line that failed, the remaining lines ran in the repo root.
+The first batch (https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti) had the same 3 decided and 2 greys blamed on our runner. Both runner faults are fixed: the probe keeps trying the port the server log prints for up to 60 s more (a log line only extends the wait; the HTTP answer is still required), and README `pip install` lines are no longer dropped from the plan. Each of those two repos then hit the next problem listed above, so the decided count did not change. Every grey card was read against its log by hand before this count was written.
+
+Colour check: [docs/BRAND-CHECK.md](docs/BRAND-CHECK.md) (app, landing page and README assets against BRAND.lock).
 
 ## Build log
 
