@@ -264,6 +264,10 @@ export const INFERRED_LABEL = "standard files, not README steps";
 /** P12: a run of the standard-files plan. Started only on a real HTTP answer below 400; any other end is grey
  *  no_quickstart ("standard start also failed"), never a README fault, because the README gave no steps to blame. */
 function inferredVerdict(p: any, st: string): { outcome: Outcome; started_cold: StartedCold; proof: Proof | null; reason: string | null } {
+  const safety = [p.inferred?.reason, p.error].map((x) => String(x ?? "")).find((x) => /not run for safety/.test(x));
+  if (st === "incomplete" && safety)
+    return { outcome: "not_verified", started_cold: "unknown", proof: null,
+      reason: `Not verified: ${safety.replace(/^not verified: /i, "").slice(0, 200)}` };
   const note = inferredNote(str(p.inferred?.from, 200) ?? "the project's files");
   const steps = (p.steps ?? []).filter((x: any) => x?.status === "passed" && x?.kind !== "materialize" && !x?.setup);
   const srv = st === "passed" ? steps.find((x: any) => x.kind === "server") : null;

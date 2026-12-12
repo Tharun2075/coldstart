@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeProblems, outsideLinks, parseComposePs, parseDockerPort, pickFile, RAW_KEYS, rawComposeProblems, useContainer, validateContainer } from "../runner/container.mjs";
 import { buildFinal, containerArtifact, pinnedJson } from "../runner/publish.mjs";
-import { verdictOf } from "../src/validate.ts";
+import { galleryCounts, verdictOf } from "../src/validate.ts";
 
 const SHA = "a".repeat(40);
 const plan = (extra = {}) => ({ owner: "acme", name: "demo-app", sha: SHA, steps: [], error: null, ...extra });
@@ -216,6 +216,23 @@ test("S2 card: a safety refusal is grey (incomplete), never the red no-quickstar
   assert.equal(body.status, "incomplete");
   assert.match(body.error, /^not verified: .*not run for safety/);
   assert.notEqual(body.status, "no_quickstart");
+  const v = verdictOf(body);
+  assert.equal(v.outcome, "not_verified");
+  assert.equal(v.started_cold, "unknown");
+  assert.equal(v.proof, null);
+  assert.match(v.reason, /^Not verified: .*not run for safety/);
+  assert.doesNotMatch(v.reason, /standard start also failed/);
+  const g = galleryCounts([v]);
+  assert.equal(g.no_quickstart, 0);
+  assert.equal(g.not_verified, 1);
+});
+
+test("S2 card: the plan-level safety refusal (no container step) is not_verified too", () => {
+  const body = buildFinal(plan({ inferred: { from: "docker-compose.yml", reason: "compose uses provider, not run for safety" } }), null, {}, null, null);
+  assert.equal(body.status, "incomplete");
+  const v = verdictOf(body);
+  assert.equal(v.outcome, "not_verified");
+  assert.equal(galleryCounts([v]).no_quickstart, 0);
 });
 
 const YML = readFileSync(new URL("../.github/workflows/coldstart-run.yml", import.meta.url), "utf8");
