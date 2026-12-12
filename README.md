@@ -233,9 +233,9 @@ We ran the same 10 past HackOdisha project repos again on 2026-12-12, after addi
   - 1 app started, but it answers HTTP 500 on its own port. The card now says "server answered HTTP 500 on the runner's loopback (port 3000, path /)" and no longer shows a step time limit.
   - 2 stop at a README step: an npm dependency clash on current Node, and a hard-coded macOS font path (`/System/Library/Fonts/Supplemental/Georgia.ttf`) that Linux does not have. Both are "suspected, not verified".
   - 1 is our fault: the README says `cd client` and then `npm install`, but our plan dropped the `cd`.
-  - 3 need something a judge would also need: `.env` secret keys, a Go backend with a database, or a browser wallet.
+  - 3 need something a judge would also need: `.env` secret keys, a Go backend with a database, or an outside account (the card names it).
 
-Earlier runs of the same list: https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started, 7 grey) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). The plan is read from each README by a language model, so one repo can get a different plan on each run. Two repos that started before got "no quickstart" or a `cd` into a folder the repo does not have this time. Every card was read against its log by hand before these counts were written.
+Earlier runs of the same list: https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started, 7 grey) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). The plan is read from each README by a language model, so one repo can get a different plan on each run. Two repos that started before got "no quickstart" or a plan that needs `.env` keys this time. Every card was read against its log by hand before these counts were written.
 
 Colour check: [docs/BRAND-CHECK.md](docs/BRAND-CHECK.md) (app, landing page and README assets against BRAND.lock).
 
