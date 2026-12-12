@@ -15,22 +15,23 @@ test("a server answering HTTP 200 on a standard-files plan is started_inferred, 
   assert.match(v.reason ?? "", /README gives no run steps; we tried the standard way from client\/package\.json/);
 });
 
-test("a failed standard start stays grey no_quickstart and never blames the README", () => {
+test("a failed standard start stays grey not_verified (a candidate existed) and never blames the README", () => {
   const v = verdictOf({ status: "failed", inferred, error: "step 2 failed",
     first_failure: { step: 2, blame: "readme", reason: "npm run start exited 1" }, steps: [{ kind: "command", status: "passed" }, { kind: "server", status: "failed" }] });
-  assert.equal(v.outcome, "no_quickstart");
-  assert.equal(v.reason, "no_quickstart: standard start also failed (npm run start exited 1)");
+  assert.equal(v.outcome, "not_verified");
+  assert.match(v.reason ?? "", /did not verify \(npm run start exited 1\)/);
 });
 
 test("an HTTP 404 answer is not a start; a passed run with no server is not one either", () => {
-  assert.equal(verdictOf({ status: "passed", inferred, steps: [srv(404)] }).outcome, "no_quickstart");
+  assert.equal(verdictOf({ status: "passed", inferred, steps: [srv(404)] }).outcome, "not_verified");
   assert.match(verdictOf({ status: "passed", inferred, steps: [srv(404)] }).reason ?? "", /HTTP 404/);
   assert.match(verdictOf({ status: "passed", inferred, steps: [{ kind: "command", status: "passed" }] }).reason ?? "", /no server answered/);
 });
 
 test("a Dockerfile-only plan gives its reason; a README plan is unchanged", () => {
   const v = verdictOf({ status: "no_quickstart", inferred: { from: "Dockerfile", reason: "only a Dockerfile, and the runner has no container daemon" }, steps: [] });
-  assert.equal(v.reason, "no_quickstart: standard start also failed (only a Dockerfile, and the runner has no container daemon)");
+  assert.equal(v.outcome, "not_verified");
+  assert.match(v.reason ?? "", /from Dockerfile did not verify \(only a Dockerfile, and the runner has no container daemon\)/);
   assert.equal(verdictOf({ status: "no_quickstart", steps: [] }).reason, null);
 });
 

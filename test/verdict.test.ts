@@ -93,7 +93,9 @@ test("a tool named in the README prerequisites is needs_tool (red) on a fixture 
   assert.equal(g.outcome, "not_verified");
   assert.match(String(g.reason), /^missing tool suspected, not verified/);
   const ff = { ...g.first_failure, evidence: [{ n: 12, text: "Requirements: Go 1.22 and just" }] };
-  assert.equal(verdictOf({ status: "failed", first_failure: ff, repo: { owner: "pallets", name: "flask" } }).outcome, "needs_tool");
+  assert.equal(verdictOf({ status: "failed", coverage: { verdict: "complete" }, first_failure: ff, repo: { owner: "pallets", name: "flask" } }).outcome, "needs_tool");
+  // P18: without a complete planner pass the same quoted line stays grey.
+  assert.equal(verdictOf({ status: "failed", first_failure: ff, repo: { owner: "pallets", name: "flask" } }).outcome, "not_verified");
 });
 
 test("what 'started' means: server = HTTP code from the probe; CLI = smoke check; install/tests only never 'started'", () => {

@@ -8,7 +8,7 @@ test("gallery counts: by outcome; a runner fault or unfinished run is never coun
     { status: "passed", steps: [{ status: "passed", kind: "server", command: "npm run dev", http_status: 200, ready_url: "http://127.0.0.1:5173/" }] },
     { status: "passed", steps: [{ status: "passed", kind: "command", command: "npm install" }, { status: "passed", kind: "command", command: "npm test" }] },
     { status: "failed", first_failure: { blame: "readme" } },
-    { status: "failed", first_failure: { blame: "prerequisite", evidence: [{ n: 3, text: "Requires: just" }] } }, // quoted README line
+    { status: "failed", coverage: { verdict: "complete" }, first_failure: { blame: "prerequisite", evidence: [{ n: 3, text: "Requires: just" }] } }, // quoted README line
     { status: "failed", first_failure: { blame: "environment" } },
     { status: "incomplete", error: "Execute job produced no result" },
     { status: "no_quickstart" },

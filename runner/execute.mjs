@@ -85,8 +85,9 @@ function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
     `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c",
     `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n${VENV_MARK}%s\\n' "$PWD" "\${VIRTUAL_ENV:-}"; exit $__cs_rc`],
     { stdio: ["ignore", "pipe", "pipe"] });
-  let out = "";
-  const add = (d) => { out = tail(out + d.toString("utf8"), LOG_TAIL * 2); };
+  let out = "", buildError = null;
+  // P18: the kept output is a 32 KB tail, so a compile error printed early would scroll away: latch it while streaming.
+  const add = (d) => { const t = d.toString("utf8"); buildError ??= compileErrorIn(out.slice(-400) + t); out = tail(out + t, LOG_TAIL * 2); };
   child.stdout.on("data", add);
   child.stderr.on("data", add);
   const done = new Promise((resolve) => {
@@ -94,7 +95,7 @@ function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
     const t = background ? null : setTimeout(() => { timedOut = true; killAll(); }, timeoutMs);
     child.on("close", (code, signal) => { if (t) clearTimeout(t); resolve({ code: code ?? (signal ? 137 : 1), timedOut }); });
   });
-  return { child, done, output: () => out };
+  return { child, done, output: () => out, buildError: () => buildError };
 }
 
 /** Write a materialize step's README bytes as `coldstart`, inside the work folder, never over an existing file or link.
@@ -218,6 +219,34 @@ export async function probe(urls, seen = {}) {
     } catch { /* not up yet */ }
   }
   return null;
+}
+
+/** P18: the bundler's own words that the page is an error overlay, not the app. Same rules as src/validate.ts
+ *  compileErrorText (test/p18-safety.test.ts keeps them in step). */
+export function compileErrorIn(text) {
+  const t = stripMark(String(text ?? ""));
+  const m = /compiled with (\d+) errors?/i.exec(t);
+  if (m && Number(m[1]) > 0) return `the build reported ${m[1]} compile error${m[1] === "1" ? "" : "s"}`;
+  if (/Failed to compile/.test(t)) return "the build said \"Failed to compile\"";
+  if (/\[vite\] Internal server error|\[plugin:vite:[\w-]+\]/.test(t)) return "the vite dev server reported an internal error";
+  if (/Build failed with \d+ errors?|\u2718 \[ERROR\]/.test(t)) return "the bundler reported a build error";
+  if (/Module not found: (?:Error|Can't resolve)/.test(t)) return "the build could not resolve a module";
+  return null;
+}
+
+/** P18: a server proves itself only if it still answers below 400 a few seconds after the first hit. */
+export const RECHECK_MS = 3000;
+async function confirmServer(s, hit, run) {
+  await sleep(1500);
+  s.screenshot = await screenshot(hit.url);
+  if (!s.screenshot) s.screenshot_unavailable = true;
+  await sleep(RECHECK_MS);
+  const again = await probe([hit.url]);
+  s.recheck_status = again ? again.status : null;
+  s.still_up = !!again && again.status >= 200 && again.status < 400;
+  const ce = run.buildError() || compileErrorIn(run.output());
+  if (ce) s.compile_error = ce;
+  log(`  second probe: ${again ? `HTTP ${again.status}` : "no answer"}${ce ? `; ${ce}` : ""}`);
 }
 
 /** Screenshot in a separate process as `coldstart`, cleared env, Chrome sandbox on (runner/shot.mjs). */
@@ -368,9 +397,7 @@ async function main() {
       if (ready) {
         s.status = "passed"; s.exit_code = null; s.ready_url_hit = ready.url; s.http_status = ready.status;
         log(`  server answered HTTP ${ready.status} at ${ready.url}`);
-        await sleep(1500);
-        s.screenshot = await screenshot(ready.url);
-        if (!s.screenshot) s.screenshot_unavailable = true;
+        await confirmServer(s, ready, run);
         result.final_screenshot = s.screenshot ?? null;
       } else if (seen.error && !exited) {
         // The server was up and answered, but only with HTTP >= 500 until the deadline: report what it said.
@@ -407,9 +434,7 @@ async function main() {
         s.kind = "server"; s.status = "passed"; s.exit_code = null; s.ready_url_hit = hit.url; s.http_status = hit.status;
         s.duration_ms = Date.now() - t0;
         log(`  command started a server: HTTP ${hit.status} at ${hit.url}`);
-        await sleep(1500);
-        s.screenshot = await screenshot(hit.url);
-        if (!s.screenshot) s.screenshot_unavailable = true;
+        await confirmServer(s, hit, run);
         result.final_screenshot = s.screenshot ?? null;
         killAll();
         await sleep(500);

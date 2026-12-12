@@ -128,6 +128,20 @@ const commonDir = (paths) => {
  * A static page plan when no folder we looked at had index.html, or a grey { steps: [], reason } when pages
  * exist but serving one would overclaim (tie, missing local files, dapp). null when the repo has no pages.
  */
+/** P18: an index.html that is a bundler's source entry (Vite/CRA/TS) is not the app until it is built: served as a
+ *  static file it shows a blank page or raw %PUBLIC_URL%, so it is never a start. Returns the grey reason or null. */
+const BUNDLER_CONFIG = /(^|\/)(vite|webpack|rollup|parcel|next|svelte|astro)\.config\.[cm]?[jt]s$|(^|\/)package\.json$/;
+export function unbuiltSource(page, html, files) {
+  const t = String(html ?? "");
+  const entry = /<script[^>]*type=["']module["'][^>]*src=["'][^"']*(\.(?:tsx|jsx|ts)|\/src\/main\.[cm]?js)["']/i.test(t)
+    || /%PUBLIC_URL%|%VITE_[A-Z_]+%/.test(t)
+    || /<script[^>]*type=["']module["'][^>]*>[^<]*\bimport\s[^<]*from\s+["'](?![./]|https?:)[^"']+["']/i.test(t);
+  if (!entry) return null;
+  const dir = page.includes("/") ? page.slice(0, page.lastIndexOf("/") + 1) : "";
+  const near = [...files].some((f) => BUNDLER_CONFIG.test(f) && (f.startsWith(dir) || dir.startsWith(f.replace(/[^/]*$/, ""))));
+  return near ? `${page} is the source page of a bundled front end (it needs a build or dev server); serving it as a static file would show a blank page, so we did not` : null;
+}
+
 export async function staticSearch(files, read, named = null) {
   const pages = named ? [named] : [...files].filter((f) => /\.html?$/i.test(f) && depthOk(f)).sort();
   if (!pages.length) return null;
@@ -153,6 +167,8 @@ export async function staticSearch(files, read, named = null) {
     pick = ranked[0][0];
   }
   const html = text.get(pick);
+  const unbuilt = unbuiltSource(pick, html, files);
+  if (unbuilt) return { from: pick, steps: [], reason: unbuilt };
   const refs = localRefs(html);
   const targets = refs.map((r) => resolveRef(pick, r, dirOf(pick)));
   const has = (t) => t != null && (t.endsWith("/") ? [...files].some((f) => f.startsWith(t)) : files.has(t) || files.has(`${t}/index.html`));
@@ -248,6 +264,8 @@ export async function detectStandard({ files, read, readme = "" }) {
       if (chain) return { from: join(dir, "index.html"), steps: [], reason: `front-end needs a local chain + wallet (${chain}); we did not serve it` };
       if (WALLET_CODE.test((await read(join(dir, "index.html"))) ?? ""))
         return { from: join(dir, "index.html"), steps: [], reason: `front-end needs a local chain + wallet (web3/ethers code in ${join(dir, "index.html")}); we did not serve it` };
+      const unbuilt = unbuiltSource(join(dir, "index.html"), await read(join(dir, "index.html")), files);
+      if (unbuilt) return { from: join(dir, "index.html"), steps: [], reason: unbuilt };
       return staticPlan(dir);
     }
     const py = await pythonPlan(dir, files, read);

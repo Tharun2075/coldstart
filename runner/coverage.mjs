@@ -65,9 +65,13 @@ export const COVERAGE_SYSTEM = COVERAGE_SYSTEM_V1;
 export const coverageSystemFor = (v) => (v === "v1" ? COVERAGE_SYSTEM_V1 : COVERAGE_SYSTEM_V2);
 
 /** Full README with line numbers (spans must point at real lines), plus the draft. ~60K chars max. */
+export const COVERAGE_MAX_CHARS = 60000;
+const numberedReadme = (readme) => String(readme ?? "").split("\n").map((l, i) => `L${i + 1}: ${l}`).join("\n");
+/** P18: a README longer than the coverage window was never read in full, so "complete" proves nothing. */
+export const coverageTruncated = (readme) => numberedReadme(readme).length > COVERAGE_MAX_CHARS;
 export function coverageContext(repo, readme, draftSteps) {
   // "L12: " not "12| ": Prune's edge firewall reads "N| cmd" lines as shell pipes and returns its 403 "Blocked" page (P14).
-  const numbered = readme.split("\n").map((l, i) => `L${i + 1}: ${l}`).join("\n").slice(0, 60000);
+  const numbered = numberedReadme(readme).slice(0, COVERAGE_MAX_CHARS);
   const draft = (Array.isArray(draftSteps) ? draftSteps : []).map((s) => ({ command: s.command, kind: s.kind ?? "command" }));
   return `Repository: ${repo}\n\nDRAFT PLAN:\n${JSON.stringify({ steps: draft })}\n\nFULL README (line-numbered):\n${numbered}`;
 }
@@ -81,9 +85,13 @@ export function parseJsonLoose(text) {
 const list = (x) => (Array.isArray(x) ? x : []);
 
 /** Fixed rule: plan only when the model says complete AND reports no finding. Everything else abstains. */
-export function decideCoverage(report) {
+export function decideCoverage(report, { truncated = false } = {}) {
   if (!report || typeof report !== "object") return { verdict: "abstain", reasons: ["coverage pass gave no report"] };
   const reasons = [];
+  if (truncated) reasons.push(`README longer than the ${COVERAGE_MAX_CHARS}-character coverage window; not checked in full`);
+  // P18: a bare {complete:true} with none of the finding lists is not a check we can trust.
+  if (report.complete === true && !["omitted_prerequisites", "ordering_problems", "cannot_execute"].some((k) => Array.isArray(report[k])))
+    reasons.push("coverage report was sparse (no finding lists), not a full check");
   for (const o of list(report.omitted_prerequisites)) reasons.push(`omitted prerequisite: ${o?.what ?? o}`);
   if (report.wrong_section?.is_wrong === true) reasons.push(`wrong section: ${report.wrong_section.note ?? ""}`.trim());
   for (const o of list(report.ordering_problems)) reasons.push(`ordering: ${o?.note ?? o}`);
@@ -134,7 +142,7 @@ export async function coveragePass(env, repo, readme, draftSteps, f = fetch) {
     meta.latency_ms = Date.now() - t0;
     Object.assign(meta, pruneMeta(b, r.headers));
     const report = parseJsonLoose(replyText(b));
-    return { ...decideCoverage(report), report, meta };
+    return { ...decideCoverage(report, { truncated: coverageTruncated(readme) }), report, meta };
   } catch (e) {
     meta.latency_ms ??= Date.now() - t0;
     meta.error = String(e.message).slice(0, 200);

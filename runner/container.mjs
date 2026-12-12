@@ -239,7 +239,7 @@ async function probe(ports, seconds, alive) {
         const r = await fetch(`http://127.0.0.1:${port}/`, { redirect: "manual", signal: AbortSignal.timeout(5000) });
         const buf = Buffer.from(await r.arrayBuffer()).subarray(0, 1024);
         const hit = { http_status: r.status, host_port: port, first_bytes: printable(buf.toString("utf8"), MAX_FIRST_BYTES) };
-        if (r.status < 400) return hit;
+        if (r.status >= 200 && r.status < 400) return hit;
         best ??= hit;
       } catch {}
     }

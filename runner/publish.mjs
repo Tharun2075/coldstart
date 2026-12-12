@@ -75,6 +75,10 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null, container =
       ran_in: typeof r.ran_in === "string" && /^[~/][\w./@+-]*$/.test(r.ran_in) ? r.ran_in.slice(0, 200) : null,
       http_status: p.kind === "server" && (status === "passed" || serverError(p, r, status)) && Number.isInteger(r.http_status) ? r.http_status : null,
       ready_url_hit: p.kind === "server" && (status === "passed" || serverError(p, r, status)) && typeof r.ready_url_hit === "string" ? r.ready_url_hit.slice(0, 200) : null,
+      // P18: the second probe and the streamed compile-error latch (execute.mjs confirmServer).
+      ...(p.kind === "server" && typeof r.still_up === "boolean" ? { still_up: r.still_up } : {}),
+      ...(p.kind === "server" && Number.isInteger(r.recheck_status) ? { recheck_status: r.recheck_status } : {}),
+      ...(typeof r.compile_error === "string" ? { compile_error: r.compile_error.slice(0, 200) } : {}),
     };
   });
   let status, error = null;
@@ -140,7 +144,8 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null, container =
  *  worker judges as `started_inferred` (src/validate.ts inferredVerdict) with inferred.from = the file. */
 export function applyContainer(body, c, plannedCount) {
   const what = label(c.source);
-  if (c.started && Number.isInteger(c.http_status) && c.http_status < 400 && Number.isInteger(c.host_port)) {
+  // P18 0c: "started" is the container job's own claim; only the recorded answer counts (2xx/3xx on a real port).
+  if (Number.isInteger(c.http_status) && c.http_status >= 200 && c.http_status < 400 && Number.isInteger(c.host_port) && c.host_port > 0) {
     const url = `http://127.0.0.1:${c.host_port}/`;
     body.status = "passed"; body.error = null; body.first_failure = null; body.final_screenshot = null;
     body.steps = [{ index: 0, title: `Start it from ${what}`, kind: "server", inferred: true, cwd: ".",

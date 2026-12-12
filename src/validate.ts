@@ -85,6 +85,10 @@ export function sanitizeSteps(steps: any[]) {
     // Readiness proof for server steps: the HTTP code our probe got and the loopback URL that answered.
     http_status: s?.kind === "server" && Number.isInteger(s?.http_status) && s.http_status >= 100 && s.http_status < 600 ? s.http_status : null,
     ready_url_hit: s?.kind === "server" && typeof s?.ready_url_hit === "string" && LOOPBACK_RE.test(s.ready_url_hit) ? s.ready_url_hit.slice(0, 200) : null,
+    // P18: the second probe a few seconds later and the compile error seen anywhere in the full (streamed) log.
+    ...(s?.kind === "server" && typeof s?.still_up === "boolean" ? { still_up: s.still_up } : {}),
+    ...(s?.kind === "server" && Number.isInteger(s?.recheck_status) && s.recheck_status >= 0 && s.recheck_status < 600 ? { recheck_status: s.recheck_status } : {}),
+    ...(typeof s?.compile_error === "string" && s.compile_error ? { compile_error: s.compile_error.slice(0, 200) } : {}),
   }));
 }
 
@@ -273,12 +277,17 @@ function inferredVerdict(p: any, st: string): { outcome: Outcome; started_cold: 
   const srv = st === "passed" ? steps.find((x: any) => x.kind === "server") : null;
   const ce = srv ? compileErrors(p) : null;
   if (ce) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: ce };
-  if (srv && Number.isInteger(srv.http_status) && srv.http_status < 400)
+  if (srv && answeredOk(srv) && srv.still_up === false)
+    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: stoppedReason(srv) };
+  if (srv && answeredOk(srv))
     return { outcome: "started_inferred", started_cold: "not_applicable", reason: note, proof: { kind: "server",
       text: `server answered HTTP ${srv.http_status} at ${srv.ready_url_hit || srv.ready_url || "the local URL"}`, label: INFERRED_LABEL } };
   const bad = (p.steps ?? []).find((x: any) => x?.kind === "server" && Number.isInteger(x?.http_status) && x.http_status >= 400);
   const why = str(p.inferred?.reason, 200) ?? (bad ? `the server answered HTTP ${bad.http_status}`
     : st === "passed" ? "no server answered" : str(p.first_failure?.reason, 200) ?? (p.error ? String(p.error).slice(0, 200) : "the run did not finish"));
+  // P18 0e: a start candidate existed (p.inferred.from), so "no quickstart" would be wrong: we tried and could not verify.
+  if (str(p.inferred?.from, 200)) return { outcome: "not_verified", started_cold: "unknown", proof: null,
+    reason: `not verified: README gives no run steps; the standard start from ${str(p.inferred.from, 200)} did not verify (${why})` };
   return { outcome: "no_quickstart", started_cold: "not_applicable", proof: null, reason: `no_quickstart: standard start also failed (${why})` };
 }
 
@@ -286,13 +295,30 @@ function inferredVerdict(p: any, st: string): { outcome: Outcome; started_cold: 
  *  That page is an error overlay, not the app: the card is grey with the count, never green. */
 export function compileErrors(p: any): string | null {
   for (const x of p?.steps ?? []) {
+    if (typeof x?.compile_error === "string" && x.compile_error)
+      return `the dev server answered but the build reported an error ("${x.compile_error.slice(0, 120)}"); startup not verified`;
     const t = String(x?.log_tail ?? "");
     const m = /compiled with (\d+) errors?/i.exec(t);
     if (m && Number(m[1]) > 0) return `the dev server answered but the build reported ${m[1]} compile error${m[1] === "1" ? "" : "s"}; startup not verified`;
     if (/Failed to compile/.test(t)) return "the dev server answered but the build said \"Failed to compile\"; startup not verified";
+    const o = compileErrorText(t);
+    if (o) return `the dev server answered but the build reported an error ("${o.slice(0, 120)}"); startup not verified`;
   }
   return null;
 }
+
+/** P18: same rules as runner/execute.mjs compileErrorIn (bundler error lines that mean the page is an error overlay). */
+export function compileErrorText(t: string): string | null {
+  const m = /compiled with ([1-9]\d*) errors?/i.exec(t) ?? /Failed to compile[^\n]*/.exec(t) ?? /\[vite\] Internal server error[^\n]*/.exec(t)
+    ?? /\[plugin:vite:[\w-]+\][^\n]*/.exec(t) ?? /Build failed with [1-9]\d* errors?[^\n]*/.exec(t) ?? /✘ \[ERROR\][^\n]*/.exec(t)
+    ?? /Module not found: (?:Error|Can't resolve)[^\n]*/.exec(t);
+  return m ? m[0].trim().slice(0, 200) : null;
+}
+
+/** P18: green needs a 2xx/3xx answer; a 1xx is not a page. */
+const answeredOk = (s: any) => Number.isInteger(s?.http_status) && s.http_status >= 200 && s.http_status < 400;
+const stoppedReason = (s: any) => `the server answered HTTP ${s.http_status} once but ${Number.isInteger(s.recheck_status) && s.recheck_status > 0
+  ? `answered HTTP ${s.recheck_status}` : "no longer answered"} a few seconds later; startup not verified`;
 
 /** P17: the README installs but never starts; ColdStart appended the standard start step (step.inferred). */
 export const APPENDED_START_NOTE = "README installs but never starts the app; ColdStart added the standard start step";
@@ -317,8 +343,9 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
       const url = srv.ready_url_hit || srv.ready_url || "the local URL";
       if (!Number.isInteger(srv.http_status)) return { outcome: "not_verified", started_cold: "unknown", proof: null,
         reason: "legacy result, startup not verified: this run is older than ColdStart's HTTP status record" };
-      if (srv.http_status >= 400) return { outcome: "not_verified", started_cold: "unknown", proof: null,
+      if (!answeredOk(srv)) return { outcome: "not_verified", started_cold: "unknown", proof: null,
         reason: `the server answered HTTP ${srv.http_status} at ${url}, so the page did not load; startup not verified` };
+      if (srv.still_up === false) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: stoppedReason(srv) };
       const ce = compileErrors(p);
       if (ce) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: ce };
       if (srv.inferred) return { outcome: "started_inferred", started_cold: "not_applicable", reason: APPENDED_START_NOTE,
@@ -352,10 +379,9 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   // P17 fix 5: our runner gives repository code no Docker daemon; that is our limit, never the README's, whatever coverage said.
   if (st === "failed" && b === "environment" && /Docker daemon/.test(String(p.first_failure?.reason ?? "")))
     return { outcome: "inconclusive_runner", started_cold: "unknown", proof: null, reason: str(p.first_failure?.reason, 300) };
-  // P17: Prune unavailable (coverage skipped) means nobody checked the plan against the README: no red from a cd line.
-  const unchecked = p.coverage?.verdict === "skipped" && !README_VERDICT_REPOS.has(repoKey(p));
-  if (st === "failed" && absentCdProof(p) && !unchecked)
-    return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
+  // P17/P18: red needs the planner's full-README check: coverage missing, skipped (Prune unavailable) or anything but
+  // "complete" means nobody checked the plan against the README, so no red from a cd line or a quoted prerequisite.
+  const unchecked = p.coverage?.verdict !== "complete" && !README_VERDICT_REPOS.has(repoKey(p));
   // Coverage said the plan is not a fair test of the README: never blame the README (or call a tool missing) for it.
   // On any failed run an incomplete coverage result is grey not_verified (it never touches a passing run).
   // Our own known-fault fixtures are exempt: their README fault is ground truth we wrote, and coverage v1 reports
@@ -364,6 +390,9 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
     const why = (Array.isArray(p.coverage.reasons) ? p.coverage.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 3).join("; ");
     return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: coverageGreyReason(why, p.secrets_needed, p.services) };
   }
+  // P11: a README `cd X` into a folder absent at this commit, quoted; P18: only after the coverage guard above.
+  if (st === "failed" && absentCdProof(p) && !unchecked)
+    return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
   if (b === "readme") {
     if (readmeVerdictAllowed(repoKey(p)) || (thirdPartyRedProof(p) && !unchecked))
       return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
