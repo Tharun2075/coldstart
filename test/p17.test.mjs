@@ -53,6 +53,7 @@ test("README lines with headings or trailing comments still count as the start l
   const isS = (c) => SERVER_RE.test(c);
   assert.equal(readmeServerLine("```\nnpm run dev     # Vite dev server\n```", isS), "npm run dev");
   assert.equal(readmeServerLine("#### `npm start`", isS), "npm start");
+  assert.equal(readmeServerLine("7. run command: manage.py runserver", isS), "python manage.py runserver");
   const a = missingServerStep([{ command: "npm install" }], "VITE_KEY=x\n```\nnpm run dev  # Vite\n```", isS, ["VITE_KEY"], () => "5173");
   assert.equal(a?.step.command, "npm run dev");
 });

@@ -254,9 +254,12 @@ export const readmeKeys = (md) => [...new Set([...String(md ?? "").matchAll(/^\s
 // P17: also drops markdown headings ("#### `npm start`") and trailing shell comments ("npm run dev  # Vite dev server").
 const strip = (l) => l.trim().replace(/^#{1,6}\s+/, "").replace(/^(?:\d+[.)]\s+|[-*+]\s+)/, "").replace(/^\$\s+/, "").replace(/^`+|`+$/g, "").replace(/\s+#\s.*$/, "").trim();
 
+// P17: prose labels before the command ("run command: manage.py runserver") are dropped; a bare manage.py gets python.
+const unlabel = (l) => l.replace(/^[A-Za-z][A-Za-z ]{0,24}:\s+(?=\S)/, "").replace(/^manage\.py\b/, "python manage.py");
+
 /** The README's own dev-server line, cleaned of list marks, headings, backticks and trailing comments. */
 export const readmeServerLine = (readme, isServer) =>
-  String(readme ?? "").split("\n").map(strip).find((l) => l.length < 120 && isServer(l) && !/[|<>]/.test(l)) ?? null;
+  String(readme ?? "").split("\n").map(strip).map(unlabel).find((l) => l.length < 120 && isServer(l) && !/[|<>]/.test(l)) ?? null;
 
 /** The plan lost the README's dev-server line (the model treated public keys as a blocking secret): put it back
  *  as a server step with placeholder public keys. Only when every missing key is public. */
