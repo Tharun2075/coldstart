@@ -93,7 +93,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null, container =
   else if (!planned.length && SAFETY_REFUSED.test(String(plan.inferred?.reason ?? ""))) { status = "incomplete"; error = `not verified: ${String(plan.inferred.reason).slice(0, 200)}`; } // grey: our safety refusal is not "no quickstart"
   else if (!planned.length) { status = "no_quickstart"; error = plan.inferred?.reason
     ? `no_quickstart: standard start also failed (${String(plan.inferred.reason).slice(0, 200)})`
-    : "No runnable quickstart commands were found in the README."; }
+    : "No run steps found: our reader found no runnable commands in the README (not proof that it has none)."; }
   else if (!result) { status = "incomplete"; error = `Execute job produced no result (${env.EXECUTE_RESULT || "unknown"}).`; }
   else if (steps.some((s) => s.status === "failed" || s.status === "timed_out")) status = "failed";
   else if (steps.every((s) => s.status === "passed")) status = "passed";

@@ -338,6 +338,11 @@ export function onlyFromReadme(steps, readme, rejected, readmeBuf = Buffer.from(
   });
 }
 
+/** P19: "README has run steps" is only false when there is no README; extraction finding nothing proves nothing (grey). */
+export function quickstartCheck(steps, readmeFound) {
+  return steps.length > 0 ? true : readmeFound ? null : false;
+}
+
 async function main() {
   const plan = { job_id: JOB_ID, repo_url: REPO_URL, owner: null, name: null, sha: null, commit_date: null,
     readme_url: null, checks: null, extraction: { provider: null, model: null, attempts: [] }, steps: [], rejected: [], error: null };
@@ -503,7 +508,7 @@ async function main() {
     if (!saved && won.name && !won.shield && won.r?.json?.steps?.length)
       await planCache("put", plan.sha, readmeDigest, cacheEntry(won, plan.coverage, covHash, new Date().toISOString()));
     log(`coverage: ${plan.coverage.verdict} ${plan.coverage.reasons.join(" | ").slice(0, 300)}`);
-    plan.checks.quickstart = plan.steps.length > 0;
+    plan.checks.quickstart = quickstartCheck(plan.steps, true);
     const cmds = plan.steps.map((s) => (s.kind === "materialize" || s.setup ? "" : s.command)); // index-aligned with steps
     plan.create_hints = createHints(readme, cmds); // used for failure blame
     // README blame needs evidence: scan the FULL README here (trusted job, no code runs) for install

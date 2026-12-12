@@ -11,7 +11,7 @@ test("judge action: the wording the brief asks for, one per outcome, never an au
   assert.equal(judgeAction("readme_problem"), "Flag for human review: README step missing");
   assert.equal(judgeAction("not_verified"), "Not decided; check by hand");
   assert.equal(judgeAction("inconclusive_runner"), "Not decided; check by hand");
-  assert.equal(judgeAction("no_quickstart"), "No quickstart to run");
+  assert.equal(judgeAction("no_quickstart"), "No run steps found");
   for (const o of OUTCOMES) {
     assert.ok(JUDGE_ACTION[o], `${o} has a judge action`);
     assert.doesNotMatch(JUDGE_ACTION[o], /auto|fail/i, `${o} never says auto-fail`);

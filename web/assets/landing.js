@@ -45,7 +45,7 @@ const BY_OUTCOME = { started: "yes", smoke_passed: "smoke", security_selftest: "
 function category(r) { return BY_OUTCOME[r.outcome] || "runner"; }
 // Red only for a README fault or a missing tool; "not decided" is grey and never counted against the repo.
 const CHIP = { yes: ["passed", "starts cold"], smoke: ["neutral", "CLI smoke check"], sec: ["neutral", "security self-test"], steps: ["neutral", "installed / tests passed"], inf: ["neutral", "started from standard files"], readme: ["failed", "README problem"],
-  tool: ["failed", "needs extra tool"], runner: ["neutral", "not decided"], unv: ["neutral", "not verified"], noqs: ["neutral", "no quickstart"] };
+  tool: ["failed", "needs extra tool"], runner: ["neutral", "not decided"], unv: ["neutral", "not verified"], noqs: ["neutral", "no run steps found"] };
 function verdictChip(r) { const [cls, t] = CHIP[category(r)]; return node("span", `chip ${cls}`, t); }
 /** Proof line; a CLI proof's command is repository text, so it is shown as code, not prose. */
 function proofNode(r) {
@@ -58,7 +58,7 @@ function proofNode(r) {
 }
 function reasonText(r) {
   const c = category(r), ff = r.first_failure;
-  if (c === "noqs") return r.verdict_reason ? `${r.verdict_reason}.` : "The README has no runnable quickstart, so nothing was run.";
+  if (c === "noqs") return r.verdict_reason ? `${r.verdict_reason}.` : "No run steps found in the README, so nothing was run.";
   if (c === "unv") return `Not verified: ${r.verdict_reason || "startup not verified"}.`;
   if (c === "runner") return `Not decided: ${r.verdict_reason || "our runner could not finish"}.`;
   if (ff && ff.reason) return ff.reason.replace(/^./, (x) => x.toUpperCase()) + ".";

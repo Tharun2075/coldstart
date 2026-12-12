@@ -40,7 +40,7 @@ const OUTCOME = {
   needs_tool: { cls: "no", lead: "", word: "Did not start cold" },
   inconclusive_runner: { cls: "unknown", lead: "", word: "Not decided" },
   not_verified: { cls: "unknown", lead: "", word: "Not verified" },
-  no_quickstart: { cls: "unknown", lead: "", word: "No quickstart to run" },
+  no_quickstart: { cls: "unknown", lead: "", word: "No run steps found" },
   started_inferred: { cls: "steps", lead: "", word: "Started from standard files" },
 };
 const titleWord = (p) => (OUTCOME[p.outcome] ? `${OUTCOME[p.outcome].lead}${OUTCOME[p.outcome].word}` : "running");
@@ -60,7 +60,7 @@ function verdict(p) {
   if (!TERMINAL.includes(p.status)) sec.append(el("p", { class: "status-line" }, el("span", { class: "pulse", "aria-hidden": "true" }), p.status === "waiting" && p.ahead ? `Waiting for a free runner: ${p.ahead} job${p.ahead === 1 ? "" : "s"} ahead. ColdStart runs 4 at a time.` : STATUS_TEXT[p.status] || p.status));
   if (p.inferred) sec.append(el("p", { class: "status-line", text: p.inferred.note }));
   if (p.inferred && p.outcome === "no_quickstart" && p.verdict_reason && p.verdict_reason !== p.error) sec.append(el("p", { class: "state-msg", text: p.verdict_reason }));
-  else if (p.status === "no_quickstart" && !p.inferred) sec.append(el("p", { class: "status-line", text: "No runnable quickstart commands were found in the README, so nothing was run." }));
+  else if (p.status === "no_quickstart" && !p.inferred) sec.append(el("p", { class: "status-line", text: "Our reader found no run steps in the README (not proof that it has none), so nothing was run." }));
   if (p.error && p.status !== "passed") sec.append(el("p", { class: "state-msg", text: p.error }));
   if (p.judge_action) sec.append(el("p", { class: "status-line" }, el("strong", { text: "Judge action: " }), p.judge_action));
   if (p.needs_review) sec.append(el("p", { class: "state-msg error", text: "Another run of this commit finished at the same time; this card is flagged for a human check." }));
@@ -215,7 +215,7 @@ function checksSection(p) {
   const row = el("div", { class: "badges" },
     el("span", { class: `badge ${b.cls}`, text: b.text }),
     el("span", { class: `badge ${c.license?.found ? "ok" : c.license ? "bad" : "unknown"}`, text: `LICENSE found: ${yn(c.license?.found)}${c.license?.file ? ` (${c.license.file})` : ""}` }),
-    el("span", { class: `badge ${c.quickstart ? "ok" : c.quickstart === false ? "bad" : "unknown"}`, text: `README has quickstart: ${yn(c.quickstart)}` }));
+    el("span", { class: `badge ${c.quickstart ? "ok" : "unknown"}`, text: `README run steps: ${c.quickstart ? "found" : c.quickstart === false ? "no README" : "not found"}` }));
   sec.append(row);
   const w = c.window || p.window;
   const k = c.commits;

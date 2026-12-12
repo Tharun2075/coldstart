@@ -262,7 +262,7 @@ export const JUDGE_ACTION: Record<Outcome, string> = {
   needs_tool: "Flag for human review: README prerequisite missing",
   inconclusive_runner: "Not decided; check by hand",
   not_verified: "Not decided; check by hand",
-  no_quickstart: "No quickstart to run",
+  no_quickstart: "No run steps found",
   started_inferred: "Ran from the project's standard files, not README steps; open the app proof",
 };
 export function judgeAction(outcome: unknown): string | null {
@@ -456,7 +456,7 @@ export function fuelerExport(p: any, origin: string) {
   const card_url = `${origin}/c/${p.job_id}`;
   const word = v.outcome === "started" ? "starts cold" : v.outcome === "started_inferred" ? "starts from its standard files (README gives no run steps)" : v.outcome === "smoke_passed" ? "passes a CLI smoke check (not an app start)"
     : v.outcome === "security_selftest" ? "security self-test passed" : verdict === "no" ? "fails cold" : v.outcome === "steps_passed" ? "installs (nothing started)"
-    : v.outcome === "no_quickstart" ? "has no quickstart" : "not decided";
+    : v.outcome === "no_quickstart" ? "no run steps found" : "not decided";
   const title = `ColdStart check: ${repo} ${word}`;
   const lines = [
     `### ${title}`,
