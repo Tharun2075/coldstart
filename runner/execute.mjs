@@ -33,6 +33,14 @@ export function carriedCwd(out, fallback) {
 }
 const stripMark = (out) => String(out).split("\n").filter((l) => !l.startsWith(CWD_MARK)).join("\n");
 
+/** A README block line that is only "cd X" stops the step when X is missing, as a reader would stop;
+ *  otherwise the next lines ran in the wrong folder and could pass there (P6 hand-check, HackOdisha_3.O). */
+export function guardCd(cmd) {
+  const lines = String(cmd).split("\n");
+  if (lines.length < 2) return String(cmd);
+  return lines.map((l) => (/^\s*cd\s+[^;&|<>`$()]+?\s*$/.test(l) ? `${l} || exit $?` : l)).join("\n");
+}
+
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
 function runAs(cmd, cwd, timeoutMs, { background = false } = {}) {
   const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...SAFE_ENV,
@@ -185,7 +193,7 @@ async function main() {
       s.log_tail = tail(r.out);
       if (s.status !== "passed") failed = true;
     } else if (s.kind === "server") {
-      const run = runAs(s.command, cwd, limit, { background: true });
+      const run = runAs(guardCd(s.command), cwd, limit, { background: true });
       let exited = null;
       run.done.then((r) => { exited = r; });
       const urls = loopbackVariants(s.ready_url);
@@ -211,7 +219,7 @@ async function main() {
       await sleep(500);
       s.log_tail = tail(stripMark(run.output()));
     } else {
-      const run = runAs(s.command, cwd, limit);
+      const run = runAs(guardCd(s.command), cwd, limit);
       const r = await run.done;
       killAll();
       s.duration_ms = Date.now() - t0;

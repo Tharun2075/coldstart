@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decideBlame, missingTool, namedIn, prerequisitesText, createHints } from "../runner/blame.mjs";
-import { carriedCwd } from "../runner/execute.mjs";
+import { carriedCwd, guardCd } from "../runner/execute.mjs";
 import { buildFinal } from "../runner/publish.mjs";
 
 const fail = (command, exit_code, log_tail, status = "failed") => ({ command, exit_code, log_tail, status });
@@ -103,4 +103,11 @@ test("ModuleNotFoundError is a README fault, not a network fault (ENOTFOUND need
   assert.doesNotMatch(b.reason, /network/);
   const n = decideBlame(fail("npm install", 1, "npm error code ENOTFOUND\nnpm error getaddrinfo ENOTFOUND registry.npmjs.org"), { prereqs: "" });
   assert.equal(n.blame, "environment");
+});
+
+test("multi-line step: a failed 'cd X' line stops the step instead of running the rest in the wrong folder (P6)", () => {
+  assert.equal(guardCd("cd Server\nnpm install"), "cd Server || exit $?\nnpm install");
+  assert.equal(guardCd("cd Server"), "cd Server"); // single line: its own exit code already decides
+  assert.equal(guardCd("cd x || mkdir x\nls"), "cd x || mkdir x\nls");
+  assert.equal(guardCd("cd a && npm i\ncd $(pwd)/b\nnpm t"), "cd a && npm i\ncd $(pwd)/b\nnpm t");
 });
