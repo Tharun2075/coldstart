@@ -46,7 +46,7 @@ export function sanitizeBrief(b: unknown, clean: (v: unknown, n: number) => stri
   return out.needs.length + out.tried.length + out.code.length + out.run.length ? out : null;
 }
 /** Outcomes that show no judge brief (the run already proved the app starts). */
-export const BRIEF_HIDDEN = ["started", "started_inferred", "steps_passed"];
+export const BRIEF_HIDDEN = ["started", "started_inferred", "steps_passed", "smoke_passed", "security_selftest"];
 const int = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
 
 /** A materialize step's file record (README byte copy): path, README lines, sha256, bytes. Never the content. */
