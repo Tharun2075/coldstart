@@ -233,19 +233,30 @@ const NEEDS_DB = /\(database\)|\bdatabase\b|postgres|mysql|mongo|supabase|redis|
  *  fill. Only those make a row "needs secret keys"; a .env.example of localhost DB URLs is filled by the P9 service
  *  and is not grey for secrets. Undefined (runs before P10) keeps the old wording. */
 export function coverageGreyReason(why: string, secretsNeeded?: unknown, services?: unknown): string {
+  const ext = (r: string) => `${r} [category: external dependency]`;
   const tail = why ? ` (${why.slice(0, 200)})` : "";
-  const plain = `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}`;
+  const plain = `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""} [category: extraction defect]`;
   if (!Array.isArray(secretsNeeded)) {
-    if (NEEDS_DB_OR_SECRETS.test(why)) return `not verified: needs a database / secret keys the README lists; a judge would need them too${tail}`;
-    if (NEEDS_OUTSIDE.test(why)) return `not verified: needs an outside account or service the README lists; a judge would need it too${tail}`;
+    if (NEEDS_DB_OR_SECRETS.test(why)) return ext(`not verified: needs a database / secret keys the README lists; a judge would need them too${tail}`);
+    if (NEEDS_OUTSIDE.test(why)) return ext(`not verified: needs an outside account or service the README lists; a judge would need it too${tail}`);
     return plain;
   }
   const keys = secretsNeeded.filter((k): k is string => typeof k === "string" && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(k)).slice(0, 4);
-  if (keys.length) return `not verified: needs secret keys the README's .env lists with no default (${keys.join(", ")}); a judge would need them too${tail}`;
-  if (NEEDS_OUTSIDE.test(why)) return `not verified: needs an outside account or service the README lists; a judge would need it too${tail}`;
+  if (keys.length) return ext(`not verified: needs secret keys the README's .env lists with no default (${keys.join(", ")}); a judge would need them too${tail}`);
+  if (NEEDS_OUTSIDE.test(why)) return ext(`not verified: needs an outside account or service the README lists; a judge would need it too${tail}`);
   const started = Array.isArray(services) && services.length > 0;
-  if (NEEDS_DB.test(why) && !started) return `not verified: needs a database the README lists that we could not start; a judge would need it too${tail}`;
+  if (NEEDS_DB.test(why) && !started) return ext(`not verified: needs a database the README lists that we could not start; a judge would need it too${tail}`);
   return plain;
+}
+/** P19 item 4: the failed step could not find a file it names (pip -r, python x.py, npm's package.json). Under an
+ *  incomplete plan that is our plan running the step in the wrong folder, so the note says so before any secrets guess. */
+const MISSING_FILE = /No such file or directory: '([^'\n]{1,120})'|can't open file '([^'\n]{1,160})'|ENOENT: no such file or directory, open '([^'\n]{1,160})'|Could not read package\.json/;
+export function missingFileReason(ff: any): string | null {
+  const m = MISSING_FILE.exec(String(ff?.log ?? "").slice(-4000));
+  if (!m) return null;
+  const file = (m[1] ?? m[2] ?? m[3] ?? "package.json").split("/").pop();
+  const cmd = String(ff?.command ?? "").slice(0, 80);
+  return `not verified: our plan ran '${cmd}' in a folder without '${file}'; that is the plan's fault, not the README's [category: extraction defect]`;
 }
 
 /** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
@@ -408,7 +419,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   // "the README forgets X" as incomplete (live 2026-12-11, card db9gz7wuyrwa), which is the fault itself, not a bad plan.
   if (st === "failed" && p.coverage?.verdict === "incomplete" && !README_VERDICT_REPOS.has(repoKey(p))) {
     const why = (Array.isArray(p.coverage.reasons) ? p.coverage.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 3).join("; ");
-    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: coverageGreyReason(why, p.secrets_needed, p.services) };
+    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: missingFileReason(p.first_failure) ?? coverageGreyReason(why, p.secrets_needed, p.services) };
   }
   // P11: a README `cd X` into a folder absent at this commit, quoted; P18: only after the coverage guard above.
   if (st === "failed" && absentCdProof(p) && !unchecked)

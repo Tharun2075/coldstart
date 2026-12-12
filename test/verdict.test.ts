@@ -157,5 +157,5 @@ test("grey reason: database / secrets / outside service the README lists are sai
     /^not verified: needs an outside account or service the README lists; a judge would need it too/);
   // nothing about databases or secrets: the old honest wording stays
   assert.match(coverageGreyReason("omitted step: npm run build"), /^not verified: Prune's coverage check found the plan incomplete \(omitted step/);
-  assert.match(coverageGreyReason(""), /^not verified: Prune's coverage check found the plan incomplete$/);
+  assert.match(coverageGreyReason(""), /^not verified: Prune's coverage check found the plan incomplete \[category: extraction defect\]$/);
 });

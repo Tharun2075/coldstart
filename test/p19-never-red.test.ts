@@ -41,3 +41,23 @@ test("planner produced no plan at all: grey, never red", () => {
     assert.ok(!RED.has(v.outcome), v.outcome);
   }
 });
+
+// P19 item 4: the grey note names the failure category; a missing file in the plan's folder is our extraction
+// defect, never "needs secrets" (PekaVengers vnpducqvjjgq, 2026-12-12: pip ran in client/, the file is in server/).
+test("P19: a missing-file failure under incomplete coverage is an extraction defect, not secrets", () => {
+  const p: any = { status: "failed", repo: { owner: "x", name: "peka" }, secrets_needed: null,
+    coverage: { verdict: "incomplete", reasons: ["not complete: creating required .env configuration file with API keys"] },
+    first_failure: { index: 1, command: "pip install -r requirements.txt", exit_code: 1, blame: null,
+      log: "ERROR: Could not open requirements file: [Errno 2] No such file or directory: 'requirements.txt'" } };
+  const v = verdictOf(p);
+  assert.equal(v.outcome, "not_verified");
+  assert.match(v.reason, /extraction defect/);
+  assert.doesNotMatch(v.reason, /secret|database/);
+});
+
+test("P19: a secrets grey note carries its category", () => {
+  const p: any = { status: "failed", repo: { owner: "x", name: "y" }, secrets_needed: ["OPENAI_API_KEY"],
+    coverage: { verdict: "incomplete", reasons: ["needs .env with api keys"] },
+    first_failure: { index: 0, command: "npm start", exit_code: 1, blame: null, log: "Error: OPENAI_API_KEY missing" } };
+  assert.match(verdictOf(p).reason, /external dependency/);
+});
