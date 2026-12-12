@@ -205,30 +205,35 @@ export function foldersWith(file, files) {
   return out;
 }
 
-/** A step left at the root that asks for a file the root lacks runs in the ONE folder that has that file
- *  (never when two folders have it), and later root steps follow it there unless the root has their file
- *  and that folder does not. Returns {steps, notes}. */
+/** A step that asks for a file its folder lacks runs in the ONE folder of the repo that has that file (never when
+ *  two folders have it), and later steps in the same folder follow it there unless their folder has their file
+ *  and that folder does not. P19: also for steps already in a sub-folder (PekaVengers ran pip in client/, the
+ *  file is in server/); the repo root counts as a home then. Returns {steps, notes}. */
 export function uniqueFileCd(steps, files) {
   if (!files || !files.size) return { steps, notes: [] };
   const at = (dir, f) => files.has(dir === "." ? f : `${dir}/${f}`);
   const notes = [];
-  let carry = null;
+  let carry = null; // {from, to}: steps in `from` follow the moved step to `to`
   const out = steps.map((s) => {
-    if (s.kind === "materialize" || s.setup || s.inferred || (s.cwd && s.cwd !== ".")) { if (s.cwd && s.cwd !== "." && !s.setup && s.kind !== "materialize") carry = null; return s; }
+    if (s.kind === "materialize" || s.setup || s.inferred) return s;
+    const cwd = s.cwd || ".";
     const lines = String(s.command ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
     if (lines.some((x) => /^cd\b|\bcd\s/.test(x))) { carry = null; return s; } // the step moves itself: leave it alone
     const req = lines.map(requestedFile).filter(Boolean).filter((f) => PATHISH.test(f) && !f.split("/").includes(".."));
-    if (carry) {
-      if (req.some((f) => at(".", f) && !at(carry, f))) { carry = null; return s; }
-      return { ...s, cwd: carry };
+    if (carry && carry.from === cwd) {
+      if (req.some((f) => at(cwd, f) && !at(carry.to, f))) { carry = null; return s; }
+      return { ...s, cwd: carry.to };
     }
+    carry = null;
     const first = req[0];
-    if (!first || at(".", first)) return s;
-    const homes = foldersWith(first, files);
+    if (!first || at(cwd, first)) return s;
+    if (cwd !== "." && ![...files].some((f) => f.startsWith(`${cwd}/`))) return s; // a missing folder is the README's absent cd, not ours to move
+    const homes = [...(cwd !== "." && at(".", first) ? ["."] : []), ...foldersWith(first, files)];
     if (homes.length !== 1) return s; // absent or ambiguous: the step runs as written and fails honestly
-    carry = homes[0];
-    notes.push(`README runs '${lines.find((x) => requestedFile(x) === first).slice(0, 60)}' at root; ${first} is in ${carry}/, we ran it there`);
-    return { ...s, cwd: carry };
+    carry = { from: cwd, to: homes[0] };
+    const where = cwd === "." ? "at root" : `in ${cwd}/`;
+    notes.push(`README runs '${lines.find((x) => requestedFile(x) === first).slice(0, 60)}' ${where}; ${first} is in ${homes[0] === "." ? "the root" : `${homes[0]}/`}, we ran it there`);
+    return { ...s, cwd: homes[0] };
   });
   return { steps: out, notes: notes.slice(0, 2) };
 }
