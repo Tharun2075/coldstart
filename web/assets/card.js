@@ -222,8 +222,30 @@ function checksSection(p) {
   return sec;
 }
 
+// Judge brief (CONTRACT.md "judge_brief"): facts from repo files and our run log, each with its source.
+// Text only (textContent via el), never HTML: every string here comes from an untrusted repository.
+function briefSection(p) {
+  const b = p.judge_brief;
+  if (!b) return null;
+  const sec = el("section", { class: "checks", "aria-label": "Judge brief" }, el("h2", { class: "sub", text: "Judge brief" }));
+  const parts = [["needs", "Needs"], ["tried", "What we tried"], ["code", "Code facts"], ["run", "To run it yourself:"]];
+  for (const [key, label] of parts) {
+    const items = Array.isArray(b[key]) ? b[key].filter((i) => i && i.text && i.source) : [];
+    if (!items.length) continue;
+    sec.append(el("p", { class: "step-facts", text: label }));
+    const ul = el("ul");
+    for (const i of items) {
+      ul.append(key === "run"
+        ? el("li", {}, el("div", { class: "cmd", text: String(i.text) }), el("span", { class: "step-facts", text: `(source: ${i.source})` }))
+        : el("li", { text: `${i.text} (source: ${i.source})` }));
+    }
+    sec.append(ul);
+  }
+  return sec;
+}
+
 function render(p) {
-  const card = el("div", { class: "card" }, verdict(p), prunePanel(p), checksSection(p));
+  const card = el("div", { class: "card" }, verdict(p), prunePanel(p), checksSection(p), briefSection(p));
   if (p.first_failure) {
     const f = p.first_failure;
     // Colour and label come from the outcome: red only for a README fault or a missing tool.
