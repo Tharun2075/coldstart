@@ -224,18 +224,18 @@ because Prune's edge firewall blocked the coverage call. Prune's own dashboard (
 
 ## Tried on real hackathon submissions
 
-We ran the same 10 past HackOdisha project repos again on 2026-12-12, after adding a throwaway database (Postgres, MongoDB, MySQL or Redis, started only when the README or `.env.example` names it) and naming server errors on the card: https://coldstart.picchess.workers.dev/b/bmnxry7jtnp83
+We ran the same 10 past HackOdisha project repos twice on 2026-12-12, after making the plan stable: each plan is saved per repo, commit and README, and the second run reuses it (the card says "plan reused from <date>"). Run 1: https://coldstart.picchess.workers.dev/b/bqwaqv7vjbt7k, run 2: https://coldstart.picchess.workers.dev/b/bwwymnz28nklx. **Both runs gave the same outcome for all 10 repos.**
 
-- **Decided: 1** (started: the README's commands brought the app up and it answered HTTP 200).
+- **Decided: 2.** 1 started (the README's commands brought the app up and it answered HTTP 200) and 1 ran every README step without an error.
 - **README problem: 0.** We only call a README wrong when we can prove it, so this count stays low on purpose.
-- **No quickstart: 2.** The README has no commands to run the project.
-- **Grey: 7**, each with its reason on the card:
-  - 1 app started, but it answers HTTP 500 on its own port. The card now says "server answered HTTP 500 on the runner's loopback (port 3000, path /)" and no longer shows a step time limit.
-  - 2 stop at a README step: an npm dependency clash on current Node, and a hard-coded macOS font path (`/System/Library/Fonts/Supplemental/Georgia.ttf`) that Linux does not have. Both are "suspected, not verified".
-  - 1 is our fault: the README says `cd client` and then `npm install`, but our plan dropped the `cd`.
-  - 3 need something a judge would also need: `.env` secret keys, a Go backend with a database, or an outside account (the card names it).
+- **No quickstart: 0.** A README with shell commands never gets "no quickstart" now. When no plan comes back, a rule-based reader takes the commands.
+- **Grey: 8**, each with its reason on the card:
+  - 1 app started but answers HTTP 500 on its own port.
+  - 2 stop at a README step: an npm dependency clash on current Node, and a hard-coded macOS font path that Linux does not have. Both are "suspected, not verified".
+  - 3 are our fault, or may be: a `cd` the plan still misses (a `cd` and a `go run` on two lines of one step, and a `cd client` before `npm install`), and a `cd my-project` folder that is not in the repo.
+  - 2 are runner limits: `npm install` ran past our 120 s step limit, and a server printed "running" but we never found the port it serves on.
 
-Earlier runs of the same list: https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started, 7 grey) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). The plan is read from each README by a language model, so one repo can get a different plan on each run. Two repos that started before got "no quickstart" or a plan that needs `.env` keys this time. Every card was read against its log by hand before these counts were written.
+Earlier runs of the same list, before the plan was stable: https://coldstart.picchess.workers.dev/b/bmnxry7jtnp83 (1 started, 2 no quickstart), https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). Those plans came fresh from a language model on each run, so one repo could get a different plan each time. Every card was read against its log by hand before these counts were written.
 
 Colour check: [docs/BRAND-CHECK.md](docs/BRAND-CHECK.md) (app, landing page and README assets against BRAND.lock).
 
