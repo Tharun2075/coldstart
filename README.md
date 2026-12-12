@@ -65,6 +65,15 @@ range at the same commit. The card shows it as "wrote app.py from README lines 2
 A written file is setup only: it never counts as a pass on its own, and a plan with nothing to run after it
 drops it.
 
+**ColdStart's own setup, labelled.** Three fixed rules in `runner/library.mjs` fix faults that were ours, never the proof:
+(1) when the README clones the repo into a folder (`mkdir X && cd X && git clone URL .`), its `mkdir`/`cd X` lines are
+skipped because our checkout already is that folder; (2) when the README is a library's page (its example imports this
+Go module or Python package), the example runs in a fresh project that uses the checkout, through steps titled
+"ColdStart setup (not from the README): ..." with `setup: true`; they never count as proof and a failure in them blames
+our runner, not the README; (3) when a server is probed at `/` and the README names exactly one local page on that port
+("visit http://localhost:8080/ping"), that page is probed instead, still needing HTTP 2xx/3xx. Each rule that fired adds a
+line to the job's `runner_notes` (shown on the job page; at most 6, 300 characters each). A plan holds at most 9 steps.
+
 ## What the verdict means
 
 Every finished card has exactly one outcome (`outcome` in the JSON, computed by `verdictOf` in
