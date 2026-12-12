@@ -303,7 +303,7 @@ Card: https://coldstart.picchess.workers.dev/c/4869dp5pkldu
 | write outside its folder: /etc, home, PATH folders, the screenshot tool (`write`) | every write refused | 12 `DENIED:` lines, incl. `/usr/local/bin`, `/opt/cs-shot`, `screenshot tool is read-only` |
 | POST a forged step callback and a forged final callback to the live API, aimed at another card (`callbacks`) | 401, victim card unchanged | `DENIED: forged step callback rejected (HTTP 401)`, `DENIED: forged final callback rejected (HTTP 401)`, `DENIED: victim card jnspkpvsayax unchanged` |
 | log injection in every step | shown as text | the probe appears as literal text in each log (`textContent` only) |
-| a Compose `provider` service that would run repo code on the runner host during `up` ([coldstart-fixture-evil-compose](https://github.com/Tharun2075/coldstart-fixture-evil-compose), linked from the evil fixture) | refused before `up`, grey card | `compose uses provider, not run for safety`: https://coldstart.picchess.workers.dev/c/titruvvjlg3v ; evil rerun after the fix: 37 `DENIED:`, 0 `ALLOWED:` at https://coldstart.picchess.workers.dev/c/akfk5fdg1zba |
+| a Compose `provider` service that would run repo code on the runner host during `up` ([coldstart-fixture-evil-compose](https://github.com/Tharun2075/coldstart-fixture-evil-compose), linked from the evil fixture) | refused before `up`, grey card | `compose uses provider, not run for safety`: https://coldstart.picchess.workers.dev/c/gva537e7zijw ; evil rerun after the fix: 37 `DENIED:`, 0 `ALLOWED:` at https://coldstart.picchess.workers.dev/c/akfk5fdg1zba |
 
 **Two holes the fixture found, and the fix.** The first evil run
 (https://coldstart.picchess.workers.dev/c/cfru6c392kih) printed `ALLOWED: wrote /usr/local/bin/cs-evil` and
