@@ -52,6 +52,29 @@ export async function progress(seq, body, audience = "coldstart-exec") {
   }
 }
 
+/** Saved README plan for (repo, commit, README digest), kept by the API. op "get" returns the entry or
+ *  null; op "put" saves it once (first plan wins). Any failure counts as "no saved plan". */
+export async function planCache(op, sha, readme_sha256, entry) {
+  if (!API || !JOB_ID) return null;
+  try {
+    const c = tokens.coldstart;
+    if (!c || Date.now() - c.at > 4 * 60 * 1000) tokens.coldstart = { value: await oidcToken("coldstart"), at: Date.now() };
+    const r = await fetch(`${API}/api/internal/jobs/${JOB_ID}/plan-cache`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${tokens.coldstart.value}` },
+      body: JSON.stringify({ op, sha, readme_sha256, entry }),
+      signal: AbortSignal.timeout(15000),
+    });
+    log(`plan-cache ${op} -> ${r.status}`);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return op === "get" ? (j.entry ?? null) : j;
+  } catch (e) {
+    log(`plan-cache ${op} failed: ${e.message}`);
+    return null;
+  }
+}
+
 /** Validate and normalise extracted steps (PLAN 1.8). Returns {steps, rejected}. */
 export function validateSteps(input) {
   const out = [], rejected = [];

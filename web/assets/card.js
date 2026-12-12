@@ -66,6 +66,8 @@ function verdict(p) {
   if (repo.sha) add("Commit", el("a", { href: `${repo.url}/tree/${repo.sha}`, rel: "noopener", text: repo.sha }));
   const ex = p.extraction;
   if (ex && ex.provider) add("Steps extracted by", providerLine(ex));
+  // Same commit + same README -> same plan: say when the saved plan was first made.
+  if (ex && ex.plan_reused_at) add("Plan", `plan reused from ${String(ex.plan_reused_at).slice(0, 10)} (same commit, same README)`);
   if (p.machine) add("Machine", p.machine);
   if (ex && ex.provider === "prune") add("Prune receipt", pruneReceipt(ex));
   if (p.run_url) add("Runner log", el("a", { href: p.run_url, rel: "noopener", text: "GitHub Actions run" }));

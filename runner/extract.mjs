@@ -6,11 +6,13 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
-import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
+import { JOB_ID, LICENSE_RE, log, parseWindow, planCache, progress, validateSteps, windowBadge } from "./lib.mjs";
+import { createHash } from "node:crypto";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
-import { ENV_EXAMPLES, detectServices, serviceEnv, serviceNote } from "./services.mjs";
+import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } from "./services.mjs";
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
+import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -192,14 +194,23 @@ export function ruleBased(md, repoName) {
       else inFence = false;
       continue;
     }
-    if (!inFence) { const h = /^#{1,6}\s+(.*)/.exec(line); if (h) heading = h[1]; continue; }
-    if (!relevant || !["", "sh", "bash", "shell", "console", "zsh", "shell-session"].includes(fenceLang)) continue;
-    let cmd = line.trim().replace(/^\$\s+/, "").replace(/^>\s+/, "");
+    let cmd;
+    if (!inFence) {
+      const h = /^#{1,6}\s+(.*)/.exec(line);
+      if (h) { heading = h[1]; continue; }
+      // P10: commands written as plain (often indented list) lines, not in a code block.
+      const c = RELEVANT.test(heading) ? COMMAND_LINE.exec(line.trim()) : null;
+      if (!c) continue;
+      cmd = c[1].trim();
+    } else {
+      if (!relevant || !["", "sh", "bash", "shell", "console", "zsh", "shell-session"].includes(fenceLang)) continue;
+      cmd = line.trim().replace(/^\$\s+/, "").replace(/^>\s+/, "");
+    }
     if (!cmd || cmd.startsWith("#")) continue;
     if (/^git\s+clone\b/.test(cmd)) continue;
     if (new RegExp(`^cd\\s+${repoName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?$`, "i").test(cmd)) continue;
     steps.push({ title: cmd, command: cmd, cwd: ".", timeout_seconds: 120, kind: "command" });
-    if (steps.length >= 6) break;
+    if (steps.filter((x) => !/^cd\s/.test(x.command)).length >= 6) break; // cd lines become working folders (foldCd)
   }
   return steps;
 }
@@ -216,6 +227,35 @@ function markServers(steps, readme) {
 }
 
 let CONTEXT = "";
+
+/** P10: what the plan cache keeps: the provider's raw answer (post-processing re-runs, it is fixed rules) + coverage. */
+export function cacheEntry(won, coverage, coverageStepsHash, savedAt) {
+  const r = won.r ?? {};
+  const keep = ["model", "receipt_signature", "routed_model", "cache_hit", "gateway_provider", "latency_ms", "cost_usd", "cost_without_prune_usd"];
+  return { v: 1, saved_at: savedAt, name: won.name,
+    r: { json: { steps: r.json?.steps ?? [], prerequisites: r.json?.prerequisites ?? [] }, ...Object.fromEntries(keep.filter((k) => r[k] !== undefined).map((k) => [k, r[k]])) },
+    coverage: coverage ?? null, coverage_steps_hash: coverageStepsHash };
+}
+
+/** A cache entry is reused only when it is well-formed and holds steps; anything else re-asks the providers. */
+export function reusablePlan(e) {
+  if (!e || e.v !== 1 || typeof e.name !== "string" || !e.name || !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(String(e.saved_at))) return null;
+  if (!Array.isArray(e.r?.json?.steps) || !e.r.json.steps.length) return null;
+  return e;
+}
+
+export const stepsHash = (steps) => createHash("sha256").update(JSON.stringify((steps ?? []).map((s) => [s.kind, s.command, s.cwd]))).digest("hex");
+
+/** Every folder of the repo at this commit (git tree API), or null when unknown (then cd folding is skipped). */
+async function repoDirs(owner, name, sha) {
+  try {
+    const r = await fetch(`${GH}/repos/${owner}/${name}/git/trees/${sha}?recursive=1`, { headers: ghHeaders() });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (j.truncated || !Array.isArray(j.tree)) return null;
+    return new Set(j.tree.filter((t) => t.type === "tree").map((t) => t.path));
+  } catch { return null; }
+}
 
 /** Coverage pass after a Prune draft (eval/RESULTS.md): a second Prune call reads the full README and the fixed rule
  *  in coverage.mjs decides. "complete" keeps the plan; "incomplete" makes any failure not_verified (never README
@@ -307,7 +347,13 @@ async function main() {
     plan.prereqs = prerequisitesText(readme); // rule-based; used for failure blame
     CONTEXT = `Repository: ${m[1]}/${m[2]}\n\nREADME (install/quickstart sections):\n\n${truncateReadme(readme)}`;
 
-    const won = await runChain(buildChain(process.env, CONTEXT), log);
+    // P10 stable plan: the same repo + SHA + README bytes reuse the plan saved by the first run.
+    const readmeDigest = createHash("sha256").update(readmeBuf).digest("hex");
+    const saved = reusablePlan(await planCache("get", plan.sha, readmeDigest));
+    const won = saved
+      ? { name: saved.name, r: saved.r, attempts: [{ provider: "plan-cache", outcome: `reused plan saved ${saved.saved_at}` }] }
+      : await runChain(buildChain(process.env, CONTEXT), log);
+    if (saved) plan.extraction.plan_reused_at = saved.saved_at;
     plan.extraction.attempts.push(...won.attempts);
     if (won.name) {
       const r = won.r;
@@ -322,13 +368,18 @@ async function main() {
       if (pre.length) plan.prereq_hint = `Extractor read these README prerequisites: ${pre.join(", ").slice(0, 240)}`;
     }
     if (won.shield) plan.shield_block = { code: won.shield, reason: SHIELD_REASON };
-    if (!plan.extraction.provider && !won.shield) {
+    // P10 guard: a README with commands in it is never "no quickstart" because a model returned none.
+    if (!won.shield && (!plan.extraction.provider || (!plan.steps.length && hasCommandLines(readme)))) {
       const v = validateSteps(markServers(ruleBased(readme, m[2]), readme));
+      if (plan.extraction.provider) plan.extraction.attempts.push({ provider: plan.extraction.provider, outcome: "no steps, README has commands: rule-based fallback" });
       plan.extraction.provider = "rule-based extractor";
       plan.extraction.model = null;
       plan.extraction.attempts.push({ provider: "rule-based", outcome: v.steps.length ? "ok" : "no fenced commands" });
       plan.steps = v.steps; plan.rejected = v.rejected;
     }
+    // P10: README `cd <dir>` lines (and "in the X folder") become the working folder of the steps after them.
+    const dirs = await repoDirs(m[1], m[2], plan.sha);
+    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; }
     // P6 runner rules (runner/library.mjs): README clone-target folder, library example in a fresh project.
     const ct = applyCloneTarget(plan.steps, readme, m[1], m[2]);
     const manifests = {};
@@ -344,13 +395,18 @@ async function main() {
     }
     plan.services = detectServices(readme, envText);
     plan.service_env = serviceEnv(plan.services, envText);
+    plan.secrets_needed = secretsNeeded(envText, plan.service_env, readme);
     const lib = applyLibrarySetup(ct.steps, manifests);
     const pr = readmeProbe(lib.steps, readme);
     const ri = readmeInstall(pr.steps, readme);
     plan.steps = ri.steps;
     plan.rejected.push(...ct.notes); // shown with the other skipped README commands
-    plan.runner_notes = [serviceNote(plan.services, readme), ...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].filter(Boolean).slice(0, 6);
-    plan.coverage = await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps.filter((s) => !s.setup));
+    plan.runner_notes = [serviceNote(plan.services, readme), ...(plan.cd_notes ?? []), ...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].filter(Boolean).slice(0, 6);
+    const covHash = stepsHash(plan.steps);
+    plan.coverage = saved?.coverage && saved.coverage_steps_hash === covHash ? saved.coverage
+      : await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps.filter((s) => !s.setup));
+    if (!saved && won.name && !won.shield && won.r?.json?.steps?.length)
+      await planCache("put", plan.sha, readmeDigest, cacheEntry(won, plan.coverage, covHash, new Date().toISOString()));
     log(`coverage: ${plan.coverage.verdict} ${plan.coverage.reasons.join(" | ").slice(0, 300)}`);
     plan.checks.quickstart = plan.steps.length > 0;
     const cmds = plan.steps.map((s) => (s.kind === "materialize" || s.setup ? "" : s.command)); // index-aligned with steps
@@ -372,7 +428,7 @@ async function main() {
         receipt_signature: plan.extraction.receipt_signature ?? null, routed_model: plan.extraction.routed_model ?? null,
         cache_hit: plan.extraction.cache_hit ?? null, gateway_provider: plan.extraction.gateway_provider ?? null,
         latency_ms: plan.extraction.latency_ms ?? null, cost_usd: plan.extraction.cost_usd ?? null,
-        cost_without_prune_usd: plan.extraction.cost_without_prune_usd ?? null },
+        cost_without_prune_usd: plan.extraction.cost_without_prune_usd ?? null, plan_reused_at: plan.extraction.plan_reused_at ?? null },
       coverage: plan.coverage ?? null,
       steps: plan.steps.map((s) => ({ title: s.title, command: s.command, cwd: s.cwd, kind: s.kind, ready_url: s.ready_url,
         ...(fileMeta(s) ? { file: fileMeta(s) } : {}) })) }, "coldstart");

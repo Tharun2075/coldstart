@@ -100,6 +100,7 @@ export function publicCard(p: any, ahead?: number) {
       latency_ms: Number.isFinite(ex.latency_ms) ? ex.latency_ms : null, receipt_signature: str(ex.receipt_signature, 16),
       cost_usd: Number.isFinite(ex.cost_usd) ? ex.cost_usd : null,
       cost_without_prune_usd: Number.isFinite(ex.cost_without_prune_usd) ? ex.cost_without_prune_usd : null,
+      plan_reused_at: str(ex.plan_reused_at, 40),
       readme_url: str(ex.readme_url, 300) } : null,
     // Evidence: Prune's coverage check of the plan against the full README (verdict, reasons, latency, cache, receipt present).
     coverage: sanitizeCoverage(p.coverage),

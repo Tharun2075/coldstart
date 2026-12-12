@@ -356,6 +356,38 @@ async function runBound(env: Env, id: string, recorded: string | null, run_id: s
   return !!run && run.name === `ColdStart ${id}` && String(run.path ?? "").endsWith(`.github/workflows/${env.WORKFLOW_FILE}`);
 }
 
+/** Saved README plan per (repo, commit, README digest): the extract job reads it back so the same
+ *  README always gives the same plan. The key is built here from the job's own repo, so a run can
+ *  only read or write the plan of the repo it was started for; the first saved plan wins. */
+async function planCache(req: Request, env: Env, id: string) {
+  let claims;
+  try { claims = await verifyOidc(env, req); } catch (e) { return json({ error: `unauthorized: ${(e as Error).message}` }, 401); }
+  if (claims.aud !== "coldstart") return json({ error: "only the extract job may use the plan cache" }, 403);
+  const text = await req.text();
+  if (text.length > 96 * 1024) return json({ error: "too large" }, 413);
+  let b: any;
+  try { b = JSON.parse(text); } catch { return json({ error: "bad json" }, 400); }
+  if (!/^[0-9a-f]{40}$/.test(String(b.sha)) || !/^[0-9a-f]{64}$/.test(String(b.readme_sha256)))
+    return json({ error: "bad sha or readme_sha256" }, 400);
+  const live = await store(env).getJob(id);
+  if (!live) return json({ error: "unknown job" }, 404);
+  if (!(await runBound(env, id, live.run_id, String(claims.run_id))))
+    return json({ error: "run is not bound to this job" }, 403);
+  const r = live.payload.repo;
+  const key = `plancache:v1:${r.owner.toLowerCase()}/${r.name.toLowerCase()}@${b.sha}:${b.readme_sha256}`;
+  if (b.op === "get") {
+    const hit = await env.RUNS.get(key);
+    return json({ entry: hit ? JSON.parse(hit) : null });
+  }
+  if (b.op === "put") {
+    if (!b.entry || typeof b.entry !== "object") return json({ error: "bad entry" }, 400);
+    if (await env.RUNS.get(key)) return json({ ok: true, kept: "existing" });
+    await env.RUNS.put(key, JSON.stringify(b.entry), { expirationTtl: 180 * 86400 });
+    return json({ ok: true });
+  }
+  return json({ error: "op must be get or put" }, 400);
+}
+
 async function progress(req: Request, env: Env, id: string) {
   let claims;
   try { claims = await verifyOidc(env, req); } catch (e) { return json({ error: `unauthorized: ${(e as Error).message}` }, 401); }
@@ -384,7 +416,8 @@ async function progress(req: Request, env: Env, id: string) {
       cache_hit: typeof x.cache_hit === "boolean" ? x.cache_hit : null, gateway_provider: str(x.gateway_provider, 40),
       latency_ms: Number.isFinite(x.latency_ms) ? Math.round(x.latency_ms) : null,
       cost_usd: Number.isFinite(x.cost_usd) && x.cost_usd >= 0 ? x.cost_usd : null,
-      cost_without_prune_usd: Number.isFinite(x.cost_without_prune_usd) && x.cost_without_prune_usd >= 0 ? x.cost_without_prune_usd : null };
+      cost_without_prune_usd: Number.isFinite(x.cost_without_prune_usd) && x.cost_without_prune_usd >= 0 ? x.cost_without_prune_usd : null,
+      plan_reused_at: /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(String(x.plan_reused_at)) ? String(x.plan_reused_at) : null };
     ev.commit_date = str(ev.commit_date, 40);
     ev.checks = ev.checks ?? null; // typed by sanitizeChecks in the store
     ev.steps = sanitizeSteps(Array.isArray(ev.steps) ? ev.steps : []).map(({ title, command, cwd, kind, ready_url, file }: any) =>
@@ -473,6 +506,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       if (m && req.method === "GET") return await getFueler(env, m[1], url.origin);
       m = /^\/api\/cards\/([a-z0-9-]{4,40})$/.exec(p);
       if (m && req.method === "GET") return await getCard(env, m[1]);
+      m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/plan-cache$/.exec(p);
+      if (m && req.method === "POST") return await planCache(req, env, m[1]);
       m = /^\/api\/internal\/jobs\/([a-z0-9-]{4,40})\/(progress|final)$/.exec(p);
       if (m && req.method === "POST") return await (m[2] === "progress" ? progress(req, env, m[1]) : final(req, env, m[1], ctx));
       if (/^\/(c|run)\/[a-z0-9-]{4,40}\/?$/.test(p)) return await env.ASSETS.fetch(new URL("/card", url));

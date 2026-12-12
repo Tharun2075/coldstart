@@ -94,8 +94,11 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
       latency_ms: Number.isFinite(plan.extraction?.latency_ms) ? Math.round(plan.extraction.latency_ms) : null,
       cost_usd: Number.isFinite(plan.extraction?.cost_usd) ? plan.extraction.cost_usd : null,
       cost_without_prune_usd: Number.isFinite(plan.extraction?.cost_without_prune_usd) ? plan.extraction.cost_without_prune_usd : null,
+      plan_reused_at: typeof plan.extraction?.plan_reused_at === "string" ? plan.extraction.plan_reused_at.slice(0, 40) : null,
       attempts: plan.extraction?.attempts ?? [], rejected: (plan.rejected ?? []).slice(0, 12), readme_url: plan.readme_url ?? null } : null,
     coverage: plan?.coverage && typeof plan.coverage === "object" ? plan.coverage : null,
+    secrets_needed: Array.isArray(plan?.secrets_needed) ? plan.secrets_needed.filter((n) => typeof n === "string").map((n) => n.slice(0, 64)).slice(0, 12) : null,
+    services: Array.isArray(plan?.services) ? plan.services.filter((n) => typeof n === "string").slice(0, 6) : null,
     runner_notes: Array.isArray(plan?.runner_notes) ? plan.runner_notes.filter((n) => typeof n === "string").slice(0, 6) : [],
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
