@@ -89,3 +89,13 @@ test("P17 fix 3: nodePin reads .nvmrc, .node-version and engines into one suppor
   assert.equal(nodePin({ nvmrc: "lts/*" }), null);
   assert.equal(nodePin({ engines: "^12" }), null);
 });
+
+test("P17 fix 6: the judge brief names the cause the log shows", async () => {
+  const { errorClass, triedFacts } = await import("../runner/brief.mjs");
+  assert.match(errorClass({ status: "failed", log_tail: "unable to get image: permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock: Get \"http://%2Fvar%2Frun%2Fdocker.sock/v1.47/containers/json\": dial unix /var/run/docker.sock: connect: permission denied\nmake: *** [dev] Error 1 environment variable" }), /Docker/);
+  assert.match(errorClass({ status: "failed", exit_code: 127, log_tail: "> nodemon server.js\nsh: 1: nodemon: Permission denied" }), /permission denied, not missing/);
+  assert.match(errorClass({ status: "failed", exit_code: 1, log_tail: "npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.\nnpm error Run \"npm help ci\" for more info missing env key" }), /npm ci failed/);
+  assert.equal(errorClass({ status: "failed", exit_code: 127, log_tail: "sh: 1: foo: not found" }), "a tool is not installed (command not found)");
+  const t = triedFacts({ runner_notes: ["README installs but never starts the app; added the standard start 'npm run dev' from package.json"] }, [{ index: 0, command: "npm install", status: "passed", exit_code: 0 }], "steps_passed");
+  assert.ok(t.some((f) => /never starts the app/.test(f.text)));
+});

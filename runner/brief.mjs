@@ -158,6 +158,10 @@ export async function repoFacts({ files, sizes = new Map(), read, readme = "", r
 /** Fixed error classes read from a failed step's log tail (first match wins). */
 const ERROR_CLASSES = [
   ["timed out", (s) => s.status === "timed_out"],
+  // P17 fix 6: the specific causes the fresh-30 logs showed come before the broad classes that misread them.
+  ["the runner could not reach Docker (permission denied on the Docker socket); a runner limit, not the repo", (_, l) => /permission denied[^\n]*docker|docker\.sock|Cannot connect to the Docker daemon/i.test(l)],
+  ["a tool in node_modules/.bin could not run (permission denied, not missing)", (_, l) => /(?:^|\n)\s*(?:sh|bash): (?:\d+: )?[\w./@-]+: Permission denied/i.test(l)],
+  ["npm ci failed (package-lock.json missing or out of sync with package.json)", (_, l) => /npm (?:error|ERR!)[^\n]*(?:help ci|npm ci|in sync|package-lock\.json)|`npm ci` can only install/i.test(l)],
   ["a tool is not installed (command not found)", (s, l) => s.exit_code === 127 || /command not found|not recognized as an internal/i.test(l)],
   ["database connection refused", (_, l) => /ECONNREFUSED.*(5432|3306|27017|6379)|could not connect to server|MongoNetworkError|MongooseServerSelectionError|Can't connect to MySQL/i.test(l)],
   ["a key or setting is missing", (_, l) => /KeyError: '[A-Z_]+'|environment variable|api[_ ]?key|is not set|missing.*(?:env|key|secret)/i.test(l)],
@@ -179,6 +183,8 @@ export function errorClass(step) {
 /** What the run did, from the run log only. */
 export function triedFacts(plan, steps, status) {
   const out = [];
+  const startNote = (Array.isArray(plan?.runner_notes) ? plan.runner_notes : []).find((n) => /never starts the app|dropped the README's start line/.test(String(n)));
+  if (startNote) out.push(fact(String(startNote), "run log"));
   if (plan?.inferred?.from) out.push(fact(`no README run steps; tried the standard start from ${plan.inferred.from}`, plan.inferred.from));
   if (!steps.length) {
     if (status === "no_quickstart" || plan?.checks?.quickstart === false) out.push(fact("nothing was run: no runnable quickstart found", "run log"));
