@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 // P13: fixed rules (no model) that adapt a README's commands to the runner, and say so on the card.
 // Every rule returns notes in plain words; the card lists them as "what ColdStart changed".
 
@@ -26,11 +27,25 @@ export function adaptCommand(cmd) {
   return { command: notes.length ? command : String(cmd ?? ""), notes };
 }
 
-/** A failed command and its log -> one retry {command, note} or {venvPython, note}, or null. */
-export function retryFor(cmd, logText) {
-  const c = String(cmd ?? ""), l = String(logText ?? "");
-  if (/\bERESOLVE\b/.test(l) && /\bnpm\s+(?:install|i|ci)\b/.test(c) && !/--legacy-peer-deps/.test(c))
-    return { command: c.replace(/\bnpm\s+(?:install|i|ci)\b/g, "$& --legacy-peer-deps"), note: "added --legacy-peer-deps after peer conflict" };
+/** Exact pnpm version a package.json "packageManager" field pins ("pnpm@8.15.4+sha512..." -> "8.15.4"), else null. */
+export function pinnedPnpm(packageManager) {
+  const m = /^pnpm@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?:\+\S*)?$/.exec(String(packageManager ?? "").trim());
+  return m ? m[1] : null;
+}
+
+/** corepack itself failed while fetching or verifying the pinned pnpm (not pnpm's own install error). */
+const COREPACK_CRASH = /corepack[^\n]*(?:Internal Error|Error:|TypeError|crash)|Cannot find matching keyid|Error when performing the request to [^\n]*pnpm|(?:Internal Error|Usage Error)[^\n]*pnpm@/i;
+
+/** A failed command and its log -> one retry {command, note} or {venvPython, note}, or null.
+ *  `ctx.npmLog`: matching lines from npm's own debug log (~/.npm/_logs), which can hold ERESOLVE when the step
+ *  output does not; `ctx.packageManager`: the package.json "packageManager" field of the folder the step ran in. */
+export function retryFor(cmd, logText, ctx = {}) {
+  const c = String(cmd ?? ""), l = `${logText ?? ""}\n${ctx.npmLog ?? ""}`;
+  if (/\beresolve\b/i.test(l) && /\bnpm\s+(?:install|i|ci)\b/.test(c) && !/--legacy-peer-deps/.test(c))
+    return { command: c.replace(/\bnpm\s+(?:install|i|ci)\b/g, "$& --legacy-peer-deps"), note: "added --legacy-peer-deps after a peer-dependency conflict (npm then accepts the conflicting versions)" };
+  const pin = pinnedPnpm(ctx.packageManager);
+  if (pin && COREPACK_CRASH.test(l) && /(^|[\s;&|(])pnpm\s/.test(c) && !/npx\s+-y\s+pnpm@/.test(c))
+    return { command: c.replace(/(^|[\s;&|(])pnpm(?=\s)/g, `$1npx -y pnpm@${pin}`), note: `corepack failed; used pnpm ${pin}, the version the repo pins` };
   if (/ERR_PNPM_IGNORED_BUILDS/.test(l) && /(^|[\s;&|])pnpm\s/.test(c) && !/pnpm@9/.test(c))
     return { command: c.replace(/(^|[\s;&|])pnpm(?=\s)/g, "$1npx -y pnpm@9"), note: "used pnpm 9 after pnpm 10 blocked build scripts" };
   if (/No module named '?distutils'?/.test(l))
@@ -53,18 +68,60 @@ export function pythonPin({ pythonVersion, runtime, readme } = {}) {
 const NODE_RUN = /^(?:npm\s+(?:run\s+)?(?:dev|start|serve|preview)|npm\s+run\s+\S+|(?:yarn|pnpm|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)|npx\s+(?:next|vite|react-scripts)\b)/;
 const NODE_INSTALL = /\b(?:npm\s+(?:install|i|ci)|yarn(?:\s+install)?\s*(?:$|&&|;)|pnpm\s+(?:install|i)|bun\s+(?:install|i))\b/;
 
-/** The README only runs the app (`npm run dev`) and never installs: install with the folder's lockfile first. */
+const NORM_DIR = (base, t) => {
+  const out = base === "." ? [] : base.split("/");
+  for (const seg of t.replace(/\/+$/, "").split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") { if (!out.length) return null; out.pop(); } else out.push(seg);
+  }
+  return out.join("/") || ".";
+};
+/** Repo folder a shell is in after these command lines, from `start`; null once a cd goes anywhere unknown. */
+export function dirAfter(start, lines) {
+  let d = start;
+  for (const raw of lines) for (const part of String(raw).split(/\s*(?:&&|;)\s*/)) {
+    const m = /^\s*cd\s+(\S+)\s*$/.exec(part);
+    if (!m) continue;
+    const t = m[1].replace(/^["']|["']$/g, "");
+    if (d === null || t.startsWith("/") || t.startsWith("~") || /[$`*?()]/.test(t)) return null;
+    d = NORM_DIR(d, t);
+  }
+  return d;
+}
+
+/** The README only runs the app (`npm run dev`) and never installs: install with the folder's lockfile first.
+ *  Call it after every other step insertion (missing server step, prose commands) so the run step it guards
+ *  is the final one. The folder is where the shell really is at the run line: the step's cwd, or the cwd carried
+ *  from earlier `cd` steps (the runner keeps it like one terminal), plus any `cd` lines before the run line in its
+ *  own step (then the install runs in a subshell so the carried folder is unchanged). */
 export function implicitInstall(steps, files) {
   if (!files) return { steps, notes: [] };
-  const i = steps.findIndex((s) => NODE_RUN.test(String(s.command ?? "").trim()));
+  const lineOf = (s) => String(s.command ?? "").split("\n").findIndex((l) => NODE_RUN.test(l.trim()));
+  const i = steps.findIndex((s) => s.kind !== "materialize" && lineOf(s) >= 0);
   if (i < 0) return { steps, notes: [] };
-  const cwd = steps[i].cwd ?? ".";
-  const at = (f) => files.has(cwd === "." ? f : `${cwd}/${f}`);
-  if (!at("package.json") || steps.slice(0, i).some((s) => NODE_INSTALL.test(String(s.command ?? "")))) return { steps, notes: [] };
+  if (steps.slice(0, i).some((s) => NODE_INSTALL.test(String(s.command ?? "")))) return { steps, notes: [] };
+  const lines = String(steps[i].command ?? "").split("\n");
+  const k = lineOf(steps[i]);
+  if (lines.slice(0, k).some((l) => NODE_INSTALL.test(l))) return { steps, notes: [] };
+  // Carried folder before step i: start at the root, each step with an explicit cwd resets it.
+  let carried = ".";
+  for (const s of steps.slice(0, i)) {
+    if (s.kind === "materialize") continue;
+    carried = dirAfter(s.cwd && s.cwd !== "." ? s.cwd : carried, String(s.command ?? "").split("\n"));
+    if (carried === null) return { steps, notes: [] };
+  }
+  const base = steps[i].cwd && steps[i].cwd !== "." ? steps[i].cwd : carried;
+  const dir = dirAfter(base, lines.slice(0, k));
+  if (dir === null) return { steps, notes: [] };
+  const at = (f) => files.has(dir === "." ? f : `${dir}/${f}`);
+  if (!at("package.json")) return { steps, notes: [] };
   const cmd = at("pnpm-lock.yaml") ? "pnpm install" : at("yarn.lock") ? "yarn install" : at("bun.lockb") || at("bun.lock") ? "bun install"
     : at("package-lock.json") ? "npm ci" : "npm install";
-  return { steps: [...steps.slice(0, i), setupStep("install dependencies", cmd, cwd), ...steps.slice(i)],
-    notes: [`we installed dependencies first ('${cmd}'; the README shows only the run command)`] };
+  // Same start folder as the run step; a subshell reaches the run line's folder so the carried folder stays put.
+  const rel = dir === base ? "" : posix.relative(base === "." ? "" : base, dir === "." ? "" : dir) || ".";
+  const step = setupStep("install dependencies", rel ? `(cd ${/^[\w./-]+$/.test(rel) ? rel : JSON.stringify(rel)} && ${cmd})` : cmd, steps[i].cwd ?? ".");
+  return { steps: [...steps.slice(0, i), step, ...steps.slice(i)],
+    notes: [`we installed dependencies first ('${cmd}'${dir !== "." ? ` in ${dir}` : ""}; the README shows only the run command)`] };
 }
 
 const PUBLIC = /^(?:NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_)[A-Z0-9_]+$/;

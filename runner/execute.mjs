@@ -66,6 +66,17 @@ export function guardCd(cmd) {
   return lines.map((l) => (/^\s*cd\s+[^;&|<>`$()]+?\s*$/.test(l) ? `${l} || exit $?` : l)).join("\n");
 }
 
+/** P14 fix 1: npm writes the ERESOLVE detail to its own debug log (~/.npm/_logs), not always to the step output.
+ *  Reads only logs written during this step (`minutes` back), a few matching lines, each cut short. */
+export function npmLogCmd(minutes) {
+  const m = Math.max(1, Math.min(120, Math.ceil(Number(minutes) || 1)));
+  return `find "$HOME/.npm/_logs" -maxdepth 1 -name '*-debug-0.log' -mmin -${m} 2>/dev/null | xargs -r ls -t 2>/dev/null | head -n 1 | xargs -r tail -c 200000 | grep -i -m 3 eresolve | cut -c1-300`;
+}
+/** The "packageManager" field of a package.json text ("pnpm@8.15.4+sha512..."), or null. */
+export function packageManagerOf(text) {
+  try { const pm = JSON.parse(String(text ?? ""))?.packageManager; return typeof pm === "string" ? pm.slice(0, 200) : null; } catch { return null; }
+}
+
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
 function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
   const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...envWithVenv([...SAFE_ENV, ...SERVICE_ENV], venv),
@@ -379,7 +390,22 @@ async function main() {
       killAll();
       let out = run.output();
       // P13: one retry for a known runner mismatch (npm peer conflict, pnpm 10 build block, Python 3.12 without distutils).
-      const re = r.code !== 0 && !r.timedOut ? retryFor(adapted(s), stripMark(out)) : null;
+      let re = r.code !== 0 && !r.timedOut ? retryFor(adapted(s), stripMark(out)) : null;
+      // P14 fix 1: no rule matched the step output: look at npm's debug log and the pinned package manager too.
+      if (r.code !== 0 && !r.timedOut && !re) {
+        const cmd = adapted(s), text = stripMark(out), ctx = {};
+        if (/\bnpm\s+(?:install|i|ci)\b/.test(cmd)) {
+          const nl = runAs(npmLogCmd((Date.now() - t0) / 60000 + 1), WS, 15000);
+          await nl.done;
+          ctx.npmLog = stripMark(nl.output()).trim().slice(0, 1200);
+        }
+        if (/(^|[\s;&|(])pnpm\s/.test(cmd) && /corepack/i.test(text)) {
+          const pj = runAs("head -c 100000 package.json", carriedCwd(out, cwd), 10000);
+          await pj.done;
+          ctx.packageManager = packageManagerOf(stripMark(pj.output()));
+        }
+        if (ctx.npmLog || ctx.packageManager) re = retryFor(cmd, text, ctx);
+      }
       const left = limit - (Date.now() - t0);
       if (re && left > 30000) {
         let ok = true;

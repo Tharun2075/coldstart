@@ -412,8 +412,6 @@ async function main() {
       return fr.ok ? (await fr.text()).slice(0, 50000) : null;
     };
     const adaptNotes = [];
-    const ii = implicitInstall(plan.steps, dirs?.files);
-    plan.steps = ii.steps; adaptNotes.push(...ii.notes);
     const ms = plan.shield_block ? null : missingServerStep(plan.steps, readme, (c) => SERVER_RE.test(c), plan.secrets_needed, (c) => guessPort(readme, c));
     if (ms) {
       const v = validateSteps([ms.step]).steps;
@@ -436,6 +434,10 @@ async function main() {
         : { title: c, command: c, cwd: "." })).steps;
       if (v.length) { plan.steps = v; adaptNotes.unshift("read commands written inline in the README's text"); }
     }
+    // P14 fix 1: last of the step insertions, so the install lands right before the run line, after every cd,
+    // clone-in-place or added server step, in the folder the shell is really in there.
+    const ii = implicitInstall(plan.steps, dirs?.files);
+    plan.steps = ii.steps; adaptNotes.push(...ii.notes);
     const pin = pythonPin({ pythonVersion: dirs?.files?.has(".python-version") ? await raw(".python-version") : null,
       runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme });
     if (pin) plan.python_pin = pin;
