@@ -48,7 +48,7 @@ test("call: sends the full line-numbered README and the draft to Prune; OpenAI-s
   assert.equal(calls[0].init.headers.authorization, "Bearer test-key");
   assert.equal(calls[0].body.model, "gemini-3.5-flash-lite");
   const user = calls[0].body.messages[1].content;
-  assert.match(user, /6\| npm install/);
+  assert.match(user, /L6: npm install/);
   assert.match(user, /"command":"npm run dev"/);
   assert.equal(out.meta.cache_hit, false);
   assert.equal(out.meta.cost_with_prune_usd, 0.0005);
@@ -81,7 +81,8 @@ test("fail closed: HTTP error, bad JSON and an empty draft all abstain without t
 test("context and metadata helpers", () => {
   const ctx = coverageContext("o/demo", README, DRAFT);
   assert.match(ctx, /^Repository: o\/demo/);
-  assert.match(ctx, /1\| # demo/);
+  assert.match(ctx, /L1: # demo/);
+  assert.doesNotMatch(ctx, /^\d+\| /m); // Prune firewall blocks "N| " lines (P14 403)
   const h = new Headers({ "x-prune-cache-hit": "true", "x-prune-provider": "gemini" });
   const m = pruneMeta({}, h);
   assert.equal(m.cache_hit, true);

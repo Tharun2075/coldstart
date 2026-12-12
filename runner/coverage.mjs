@@ -66,7 +66,8 @@ export const coverageSystemFor = (v) => (v === "v1" ? COVERAGE_SYSTEM_V1 : COVER
 
 /** Full README with line numbers (spans must point at real lines), plus the draft. ~60K chars max. */
 export function coverageContext(repo, readme, draftSteps) {
-  const numbered = readme.split("\n").map((l, i) => `${i + 1}| ${l}`).join("\n").slice(0, 60000);
+  // "L12: " not "12| ": Prune's edge firewall reads "N| cmd" lines as shell pipes and returns its 403 "Blocked" page (P14).
+  const numbered = readme.split("\n").map((l, i) => `L${i + 1}: ${l}`).join("\n").slice(0, 60000);
   const draft = (Array.isArray(draftSteps) ? draftSteps : []).map((s) => ({ command: s.command, kind: s.kind ?? "command" }));
   return `Repository: ${repo}\n\nDRAFT PLAN:\n${JSON.stringify({ steps: draft })}\n\nFULL README (line-numbered):\n${numbered}`;
 }
