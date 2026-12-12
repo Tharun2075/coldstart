@@ -183,6 +183,17 @@ export function thirdPartyRedProof(p: { first_failure?: any; coverage?: any }): 
   const quoted = Array.isArray(ff.evidence) ? ff.evidence.filter((l: any) => typeof l?.text === "string" && l.text.trim()) : [];
   return quoted.length >= 1 && quoted.length <= 3;
 }
+/** Grey reason for an incomplete coverage pass. When the README itself asks for a database, .env secrets, API keys or
+ *  an outside account, say that plainly first (P8): it is the README's own requirement, not a ColdStart gap. */
+const NEEDS_DB_OR_SECRETS = /\(database\)|\bdatabase\b|postgres|mysql|mongo|supabase|redis|sqlite|\.env\b|api[ _-]?keys?\b|secret|credential|access token/i;
+const NEEDS_OUTSIDE = /\(external_service\)|metamask|wallet|oauth|firebase project|cloud account/i;
+export function coverageGreyReason(why: string): string {
+  const tail = why ? ` (${why.slice(0, 200)})` : "";
+  if (NEEDS_DB_OR_SECRETS.test(why)) return `not verified: needs a database / secret keys the README lists; a judge would need them too${tail}`;
+  if (NEEDS_OUTSIDE.test(why)) return `not verified: needs an outside account or service the README lists; a judge would need it too${tail}`;
+  return `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}`;
+}
+
 /** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
 export const readmeVerdictAllowed = (key: string) => README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(String(key).toLowerCase());
 export const EVIL_FIXTURE = "tharun2075/coldstart-fixture-evil";
@@ -250,8 +261,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   // "the README forgets X" as incomplete (live 2026-12-11, card db9gz7wuyrwa), which is the fault itself, not a bad plan.
   if (st === "failed" && p.coverage?.verdict === "incomplete" && !README_VERDICT_REPOS.has(repoKey(p))) {
     const why = (Array.isArray(p.coverage.reasons) ? p.coverage.reasons : []).filter((r: unknown) => typeof r === "string").slice(0, 3).join("; ");
-    return { outcome: "not_verified", started_cold: "unknown", proof: null,
-      reason: `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}` };
+    return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: coverageGreyReason(why) };
   }
   if (b === "readme") {
     if (readmeVerdictAllowed(repoKey(p)) || thirdPartyRedProof(p))

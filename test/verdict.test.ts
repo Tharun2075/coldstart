@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { createHints, decideBlame, readmeEvidence } from "../runner/blame.mjs";
-import { commandKind, verdictOf } from "../src/validate.ts";
+import { commandKind, coverageGreyReason, verdictOf } from "../src/validate.ts";
 import { dispatchLeft, takeDispatch } from "../src/db.ts";
 
 const FIXTURE = { owner: "Tharun2075", name: "coldstart-fixture-broken" };
@@ -140,4 +140,20 @@ test("global dispatch budget: at most N dispatches per clock hour across all cal
   assert.equal(dispatchLeft(sql, H + 1, 60), 60);
   takeDispatch(sql, H + 30, 1); // old hours are pruned
   assert.equal((d.prepare(`SELECT COUNT(*) AS c FROM dispatch WHERE hour=?`).get(H) as any).c, 0);
+});
+
+// P8: a grey row because the README needs a database, .env secrets or API keys says so plainly (batch bxc6ihqvmrdti rows).
+test("grey reason: database / secrets / outside service the README lists are said plainly", () => {
+  const db = verdictOf({ status: "failed", repo: { owner: "Gaurav23V", name: "HackOdisha_3.O" },
+    first_failure: { step: 1, exit: 1, reason: "x" }, steps: [{ command: "node server.js", exit: 1 }],
+    coverage: { verdict: "incomplete", reasons: ["cannot execute (database): cd Server\nnode server.js", "not complete: needs MONGO_URI in .env"] } });
+  assert.equal(db.outcome, "not_verified");
+  assert.match(db.reason!, /^not verified: needs a database \/ secret keys the README lists; a judge would need them too \(/);
+  assert.match(coverageGreyReason("not complete: set OPENAI_API_KEY"), /needs a database \/ secret keys the README lists/);
+  assert.match(coverageGreyReason("cannot execute (database): go run cmd/server/main.go; The application requires a PostgreSQL"), /secret keys the README lists/);
+  assert.match(coverageGreyReason("omitted prerequisite: MetaMask browser extension; cannot execute (external_service): npm run dev"),
+    /^not verified: needs an outside account or service the README lists; a judge would need it too/);
+  // nothing about databases or secrets: the old honest wording stays
+  assert.match(coverageGreyReason("omitted step: npm run build"), /^not verified: Prune's coverage check found the plan incomplete \(omitted step/);
+  assert.match(coverageGreyReason(""), /^not verified: Prune's coverage check found the plan incomplete$/);
 });

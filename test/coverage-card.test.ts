@@ -16,7 +16,7 @@ test("incomplete coverage turns README blame and missing-tool blame into not_ver
     const v = verdictOf(failed(b, INCOMPLETE, { owner: "someone", name: "app" }));
     assert.equal(v.outcome, "not_verified");
     assert.equal(v.started_cold, "unknown");
-    assert.match(String(v.reason), /coverage check found the plan incomplete \(omitted prerequisite: MongoDB; cannot execute \(database\): yarn dev\)/);
+    assert.match(String(v.reason), /needs a database \/ secret keys the README lists; a judge would need them too \(omitted prerequisite: MongoDB; cannot execute \(database\): yarn dev\)/);
   }
 });
 
