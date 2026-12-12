@@ -484,9 +484,11 @@ async function main() {
       const std = await detectStandard({ files: dirs.files, read: async (path) => {
         const fr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/contents/${path}?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
         return fr.ok ? (await fr.text()).slice(0, 50000) : null;
-      } });
+      }, readme });
       if (std) {
-        plan.inferred = { from: std.from, note: std.note ? `README gives no run steps; ${std.note}` : inferredNote(std.from), ...(std.reason ? { reason: std.reason } : {}) };
+        const note = std.readme_page ? (std.note ?? `README names the page ${std.readme_page} to open; not served`)
+          : std.note ? `README gives no run steps; ${std.note}` : inferredNote(std.from);
+        plan.inferred = { from: std.from, note, ...(std.reason ? { reason: std.reason } : {}) };
         plan.steps = validateSteps(std.steps).steps.map((s) => ({ ...s, inferred: true }));
         log(`inferred plan from ${std.from}: ${plan.steps.length} steps${std.reason ? ` (${std.reason})` : ""}`);
       }

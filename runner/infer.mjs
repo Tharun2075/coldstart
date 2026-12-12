@@ -128,8 +128,8 @@ const commonDir = (paths) => {
  * A static page plan when no folder we looked at had index.html, or a grey { steps: [], reason } when pages
  * exist but serving one would overclaim (tie, missing local files, dapp). null when the repo has no pages.
  */
-export async function staticSearch(files, read) {
-  const pages = [...files].filter((f) => /\.html?$/i.test(f) && depthOk(f)).sort();
+export async function staticSearch(files, read, named = null) {
+  const pages = named ? [named] : [...files].filter((f) => /\.html?$/i.test(f) && depthOk(f)).sort();
   if (!pages.length) return null;
   const chain = [...files].find((f) => CHAIN_CONFIG.test(f) && !f.split("/").some((d) => SKIP_DIR.test(d)));
   if (chain) return { from: pages[0], steps: [], reason: `front-end needs a local chain + wallet (${chain}); we did not serve it` };
@@ -230,8 +230,14 @@ async function goPlan(dir, files, read) {
  * The standard-files plan, or null when nothing fits. `files` is the Set of blob paths at this commit,
  * `read(path)` returns the file text (or null). A Dockerfile alone returns { from, steps: [], reason }.
  */
-export async function detectStandard({ files, read }) {
+export async function detectStandard({ files, read, readme = "" }) {
   if (!files || !files.size) return null;
+  // P17 fix 0a: the README names the page to open ("run frontend/HomePage/index.html"): that page is the start.
+  const named = readmePage(readme, files);
+  if (named) {
+    const p = await staticSearch(files, read, named);
+    return { ...p, readme_page: named, ...(p.note ? { note: p.note.replace(/^static pages, no server of its own/, `README names the page ${named}, no server of its own`) } : {}) };
+  }
   const dirs = candidateDirs(files);
   for (const dir of dirs) {
     if (files.has(join(dir, "package.json"))) {
@@ -253,6 +259,15 @@ export async function detectStandard({ files, read }) {
   if (page) return page;
   const docker = dirs.find((d) => files.has(join(d, "Dockerfile")));
   if (docker) return { from: join(docker, "Dockerfile"), steps: [], reason: "only a Dockerfile, and the runner has no container daemon" };
+  return null;
+}
+
+/** A page the README says to run or open ("run frontend/HomePage/index.html"), when the repo has it; else null. */
+export function readmePage(readme, files) {
+  for (const m of String(readme ?? "").matchAll(/\b(?:run|open|launch|start|double[- ]click)\b[^\n`]{0,30}?`?(\.?\/?[\w.\/-]+\.html?)\b/gi)) {
+    const path = m[1].replace(/^\.?\//, "");
+    if (files?.has(path)) return path;
+  }
   return null;
 }
 

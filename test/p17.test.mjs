@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { adaptCommand, missingServerStep, nodePin, readmeServerLine, retryFor, windowsLine } from "../runner/adapt.mjs";
-import { detectStandard, startScript } from "../runner/infer.mjs";
+import { detectStandard, readmePage, startScript } from "../runner/infer.mjs";
 import { installOnly } from "../runner/extract.mjs";
 import { cloneAliases } from "../runner/cdfold.mjs";
 
@@ -98,4 +98,23 @@ test("P17 fix 6: the judge brief names the cause the log shows", async () => {
   assert.equal(errorClass({ status: "failed", exit_code: 127, log_tail: "sh: 1: foo: not found" }), "a tool is not installed (command not found)");
   const t = triedFacts({ runner_notes: ["README installs but never starts the app; added the standard start 'npm run dev' from package.json"] }, [{ index: 0, command: "npm install", status: "passed", exit_code: 0 }], "steps_passed");
   assert.ok(t.some((f) => /never starts the app/.test(f.text)));
+});
+
+test("a README line 'run frontend/HomePage/index.html' names the page: served when plain, honest skip when it needs a wallet", async () => {
+  const readme = "## Webpage\nrun frontend/HomePage/index.html\nrun frontend/SecondPage/index.html\n";
+  const files = new Set(["frontend/HomePage/index.html", "frontend/HomePage/1.js", "frontend/SecondPage/index.html"]);
+  assert.equal(readmePage(readme, files), "frontend/HomePage/index.html");
+  assert.equal(readmePage("Open `./site/home.html` in your browser", new Set(["site/home.html"])), "site/home.html");
+  assert.equal(readmePage("run frontend/Missing/index.html", files), null);
+  const plain = { "frontend/HomePage/index.html": '<script src="1.js"></script>', "frontend/HomePage/1.js": "console.log(1)", "frontend/SecondPage/index.html": "<p></p>" };
+  const p = await detectStandard({ files, read: async (f) => plain[f] ?? null, readme });
+  assert.equal(p.from, "frontend/HomePage/index.html");
+  assert.match(p.steps[0].ready_url, /^http:\/\/127\.0\.0\.1:8000\/index\.html$/);
+  assert.equal(p.steps[0].cwd, "frontend/HomePage");
+  assert.match(p.note, /README names the page frontend\/HomePage\/index\.html/);
+  const dapp = { ...plain, "frontend/HomePage/1.js": "const provider = new ethers.providers.Web3Provider(window.ethereum)" };
+  const q = await detectStandard({ files, read: async (f) => dapp[f] ?? null, readme });
+  assert.equal(q.steps.length, 0);
+  assert.match(q.reason, /wallet/);
+  assert.equal(q.readme_page, "frontend/HomePage/index.html");
 });
