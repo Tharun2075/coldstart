@@ -155,7 +155,7 @@ test("public card JSON is an allowlist: internal ids, IP-derived data and runner
   assert.ok(!out.includes("/home/runner") && !out.includes("/home/coldstart"), "runner home paths are scrubbed");
   assert.match(c.steps[0].log_tail, /~\/work\/_temp\/x/);
   assert.equal(c.extraction.receipt_signature.length, 16); // the card shows a prefix only
-  assert.deepEqual(Object.keys(c).sort(), ["checks", "coverage", "error", "extraction", "final_screenshot", "first_failure", "inferred", "job_id", "judge_action", "machine",
+  assert.deepEqual(Object.keys(c).sort(), ["checks", "coverage", "error", "extraction", "final_screenshot", "first_failure", "inferred", "job_id", "judge_action", "judge_brief", "machine",
     "manifest", "needs_review", "outcome", "proof", "repo", "run_url", "runner_notes", "started_cold", "state_version", "status", "steps", "updated_at", "verdict_reason", "window"]);
   assert.equal(c.outcome, "readme_problem");
   const r: any = publicRow(STORED);

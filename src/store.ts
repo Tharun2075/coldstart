@@ -4,7 +4,7 @@
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
 import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDispatch, recentDurations } from "./db";
-import { cleanStepEvent, finalBindingError, sanitizeChecks, sanitizeCoverage, verdictOf, inferredNote, TERMINAL } from "./validate";
+import { cleanStepEvent, finalBindingError, sanitizeBrief, sanitizeChecks, sanitizeCoverage, verdictOf, inferredNote, TERMINAL } from "./validate";
 export { TERMINAL };
 
 const JOB_TIMEOUT_MS = 12 * 60 * 1000;
@@ -32,6 +32,8 @@ export interface Payload {
   steps: any[];
   first_failure: any | null;
   machine?: string | null;
+  /** P14: facts for a judge on grey cards, each with its repo file or "run log" as source (runner/brief.mjs). */
+  judge_brief?: ReturnType<typeof sanitizeBrief>;
   /** W3 run manifest: sha256 hex of the README GitHub serves at this commit (trusted publish job). */
   readme_sha256?: string | null;
   /** W3 run manifest: server clock times, recorded by this Store (never sent by the runner). */
@@ -329,6 +331,7 @@ export class Store extends DurableObject {
       p.steps = f.steps ?? p.steps;
       p.first_failure = f.first_failure ?? null;
       p.machine = typeof f.machine === "string" ? f.machine.slice(0, 300) : null;
+      p.judge_brief = sanitizeBrief(f.judge_brief);
       p.readme_sha256 = typeof f.readme_sha256 === "string" && /^[0-9a-f]{64}$/.test(f.readme_sha256) ? f.readme_sha256 : null;
       p.timing = { ...(p.timing ?? {}), finished_at: new Date().toISOString() };
       p.final_screenshot = f.final_screenshot ?? null;

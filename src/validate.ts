@@ -31,6 +31,22 @@ export function startedCold(status: string): "yes" | "no" | "incomplete" | null 
 const LOOPBACK_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}\//;
 export const JPEG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 export const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : null);
+
+/** P14 judge brief from the runner: lists of {text, source}; anything else is dropped. Shown as plain text only. */
+export type BriefItem = { text: string; source: string };
+export type JudgeBrief = { needs: BriefItem[]; tried: BriefItem[]; code: BriefItem[]; run: BriefItem[] };
+export const BRIEF_CAPS = { needs: 8, tried: 6, code: 10, run: 3 } as const;
+export function sanitizeBrief(b: unknown, clean: (v: unknown, n: number) => string | null = str): JudgeBrief | null {
+  if (!b || typeof b !== "object") return null;
+  const list = (a: unknown, n: number): BriefItem[] => (Array.isArray(a) ? a : [])
+    .filter((x: any) => x && typeof x.text === "string" && typeof x.source === "string" && x.text && x.source).slice(0, n)
+    .map((x: any) => ({ text: clean(x.text, 300) ?? "", source: clean(x.source, 200) ?? "" })).filter((x) => x.text && x.source);
+  const o = b as Record<string, unknown>;
+  const out = { needs: list(o.needs, BRIEF_CAPS.needs), tried: list(o.tried, BRIEF_CAPS.tried), code: list(o.code, BRIEF_CAPS.code), run: list(o.run, BRIEF_CAPS.run) };
+  return out.needs.length + out.tried.length + out.code.length + out.run.length ? out : null;
+}
+/** Outcomes that show no judge brief (the run already proved the app starts). */
+export const BRIEF_HIDDEN = ["started", "started_inferred", "steps_passed"];
 const int = (v: unknown) => (Number.isInteger(v) ? (v as number) : null);
 
 /** A materialize step's file record (README byte copy): path, README lines, sha256, bytes. Never the content. */

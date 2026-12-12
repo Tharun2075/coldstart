@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, thirdPartyRedProof, absentCdProof, verdictOf } from "./validate.ts";
+import { BRIEF_HIDDEN, sanitizeBrief, blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, thirdPartyRedProof, absentCdProof, verdictOf } from "./validate.ts";
 import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
@@ -114,6 +114,8 @@ export function publicCard(p: any, ahead?: number) {
     // Evidence: the public GitHub Actions log anyone can open to check this card.
     run_url: typeof p.run_url === "string" && p.run_url.startsWith("https://github.com/") ? p.run_url : null,
     machine: str(p.machine, 300), error: runnerText(p.error, 2000), needs_review: !!p.needs_review, updated_at: p.updated_at,
+    // P14: plain-text facts for a judge on every card the run could not prove green (card.js renders with textContent).
+    judge_brief: BRIEF_HIDDEN.includes(v.outcome ?? "") ? null : sanitizeBrief(p.judge_brief, runnerText),
   };
 }
 
