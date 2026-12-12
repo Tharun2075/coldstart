@@ -51,6 +51,13 @@ export function carriedVenv(out) {
  *  Each job starts inside its own venv that still sees the system packages; a README venv replaces it. */
 export const DEFAULT_VENV = `${HOME}/.cs-venv`;
 export const uvVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --seed --python ${v} --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
+/** P18 fix 3: at most this many runner-fix retries per job, across all steps. */
+export const MAX_RETRIES_PER_JOB = 3;
+/** One attempt record for a step: the README command as run, or our one retry with its note. */
+export function attemptOf(command, exit_code, status, fix) {
+  return { command: String(command).slice(0, 300), exit_code: Number.isInteger(exit_code) ? exit_code : null, status, fix: fix ? String(fix).slice(0, 200) : null };
+}
+
 /** P14 fix 2: a fresh venv on another Python for the one probe retry; pip only, never setuptools seeding. */
 export const freshVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --python ${v} ${DEFAULT_VENV} && uv pip install --python ${DEFAULT_VENV}/bin/python pip && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export const DEFAULT_VENV_CMD = `python3 -m venv --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
@@ -354,6 +361,8 @@ async function main() {
   // P17 fix 3: the workflow put the repo's Node first on the PATH (a toolcache node dir in CS_TOOL_DIRS).
   const nodeDir = TOOL_DIRS.find((d) => /\/node\/(\d+)\.[\d.]+\/x64\/bin$/.test(d));
   if (nodeDir && plan.node_pin) note(`used Node ${/\/node\/(\d+)\./.exec(nodeDir)[1]} from ${plan.node_pin.from}`);
+  // P18 fix 3: retries are bounded per job; each retried step keeps its README attempt and our retry apart.
+  let retriesLeft = MAX_RETRIES_PER_JOB;
   let pyProbed = false; // P14 fix 2: the repo's own Python pin wins; the wheel probe runs at most once
   if (pin) {
     pyProbed = true;
@@ -417,8 +426,10 @@ async function main() {
         await pj.done;
         hasDev = /^[1-9]/.test(stripMark(pj.output()).trim());
       }
-      retried = retryFor(cmd, outText, { hasDev });
-      if (!retried || remaining - (Date.now() - t0) < 30000) break;
+      retried = retriesLeft > 0 ? retryFor(cmd, outText, { hasDev }) : null;
+      if (!retried || remaining - (Date.now() - t0) < 30000) { retried = null; break; }
+      retriesLeft--;
+      s.attempts = [attemptOf(cmd, exited.code, "failed", null)];
       killAll();
       await sleep(500);
       log(`  retry: ${retried.note}`);
@@ -444,6 +455,7 @@ async function main() {
       await sleep(500);
       const readyNote = readyAt === null ? "" : `[coldstart] the server log printed a ready line${logPort ? ` naming port ${logPort}` : ""}; probing ran up to ${READY_GRACE_MS / 1000} s more and ${ready ? "the page answered" : "no page answered"}\n`;
       const errNote = !ready && s.http_status ? `[coldstart] server answered HTTP ${s.http_status} at ${s.ready_url_hit}\n` : "";
+      if (retried) { s.attempts.push(attemptOf(retried.command, s.exit_code, s.status, retried.note)); if (ready) s.fixed_by = retried.note; }
       const retryNote = retried ? `[coldstart] first try failed; ${retried.note}\n` : "";
       s.log_tail = retryNote + readyNote + errNote + tail(stripMark(run.output()));
     } else {
@@ -510,14 +522,18 @@ async function main() {
         else if (got?.none) pyNone = noPythonLine(got.pkg);
       }
       const left = limit - (Date.now() - t0);
-      if (re && left > 30000) {
+      if (re && left > 30000 && retriesLeft > 0) {
+        retriesLeft--;
         let ok = true;
         if (re.venvPython) ok = (await runAs(re.fresh ? freshVenvCmd(re.venvPython) : uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
         if (ok) {
           log(`  retry: ${re.note}`);
           const again = runAs(inManifestDir(guardCd(re.command)), cwd, left, { venv: re.venvPython ? DEFAULT_VENV : venv });
+          const first = attemptOf(adapted(s), r.code, r.timedOut ? "timed_out" : "failed", null);
           r = await again.done;
           killAll();
+          s.attempts = [first, attemptOf(re.command, r.timedOut ? null : r.code, r.timedOut ? "timed_out" : r.code === 0 ? "passed" : "failed", re.note)];
+          if (r.code === 0 && !r.timedOut) s.fixed_by = re.note;
           out = `[coldstart] first try failed; ${re.note}\n` + again.output();
           note(re.note);
         }

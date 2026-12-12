@@ -264,6 +264,12 @@ export const SHIELD_REASON = "README text was blocked by Prune Shield (prompt in
 /** P12: the card's words for a plan built from the project's standard files (same string in runner/infer.mjs). */
 export const inferredNote = (from: string) => `README gives no run steps; we tried the standard way from ${from}`;
 export const INFERRED_LABEL = "standard files, not README steps";
+/** P18 fix 3: a step passed only after our runner fix: the app runs, but the README as written did not. */
+export const FIXED_LABEL = "started after a runner fix, not the README as written";
+const fixedNote = (steps: any[]): string | null => {
+  const f = steps.find((x: any) => typeof x?.fixed_by === "string" && x.fixed_by);
+  return f ? `the README command \`${String(f.command ?? "").slice(0, 80)}\` failed as written; it passed after our fix: ${String(f.fixed_by).slice(0, 160)}` : null;
+};
 
 /** P12: a run of the standard-files plan. Started only on a real HTTP answer below 400; any other end is grey
  *  no_quickstart ("standard start also failed"), never a README fault, because the README gave no steps to blame. */
@@ -350,15 +356,18 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
       if (ce) return { outcome: "not_verified", started_cold: "unknown", proof: null, reason: ce };
       if (srv.inferred) return { outcome: "started_inferred", started_cold: "not_applicable", reason: APPENDED_START_NOTE,
         proof: { kind: "server", text: `server answered HTTP ${srv.http_status} at ${url}`, label: INFERRED_LABEL } };
+      const fixed = fixedNote(steps);
+      if (fixed) return { outcome: "started_inferred", started_cold: "not_applicable", reason: fixed,
+        proof: { kind: "server", text: `server answered HTTP ${srv.http_status} at ${url}`, label: FIXED_LABEL } };
       return { outcome: "started", started_cold: "yes", reason: null, proof: { kind: "server", text: `server answered HTTP ${srv.http_status} at ${url}` } };
     }
     const kinds = steps.map((x: any) => commandKind(x.command ?? ""));
     const last = [...steps].reverse().find((x: any, i: number) => kinds[steps.length - 1 - i] === "run");
     // "started" needs an HTTP probe; an exit-0 command is only a smoke check, counted on its own.
-    if (last) return { outcome: "smoke_passed", started_cold: "not_applicable", reason: null, proof: { kind: "cli",
+    if (last) return { outcome: "smoke_passed", started_cold: "not_applicable", reason: fixedNote(steps), proof: { kind: "cli",
       text: `${kinds.includes("install") ? "install + " : ""}${String(last.command).slice(0, 120)} exited 0`, label: SMOKE_LABEL } };
     const tests = kinds.includes("test");
-    return { outcome: "steps_passed", started_cold: "not_applicable", reason: null, proof: { kind: tests ? "tests" : "installed",
+    return { outcome: "steps_passed", started_cold: "not_applicable", reason: fixedNote(steps), proof: { kind: tests ? "tests" : "installed",
       text: tests ? "installed / tests passed: the README's install and test commands exited 0; nothing was started"
         : "installed: the README's install commands exited 0; nothing was started" } };
   }
