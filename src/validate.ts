@@ -89,7 +89,20 @@ export function sanitizeSteps(steps: any[]) {
     ...(s?.kind === "server" && typeof s?.still_up === "boolean" ? { still_up: s.still_up } : {}),
     ...(s?.kind === "server" && Number.isInteger(s?.recheck_status) && s.recheck_status >= 0 && s.recheck_status < 600 ? { recheck_status: s.recheck_status } : {}),
     ...(typeof s?.compile_error === "string" && s.compile_error ? { compile_error: s.compile_error.slice(0, 200) } : {}),
+    // P18: the README attempt and our one retry, kept apart; fixed_by only on a step that passed.
+    ...(Array.isArray(s?.attempts) && s.attempts.length ? { attempts: s.attempts.slice(0, 2).map(cleanAttempt) } : {}),
+    ...(s?.status === "passed" && typeof s?.fixed_by === "string" && s.fixed_by ? { fixed_by: s.fixed_by.slice(0, 200) } : {}),
   }));
+}
+
+const ATTEMPT_STATUSES = ["passed", "failed", "timed_out"];
+function cleanAttempt(a: any) {
+  return {
+    command: str(a?.command, 300) ?? "",
+    exit_code: int(a?.exit_code),
+    status: ATTEMPT_STATUSES.includes(a?.status) ? a.status : "failed",
+    fix: str(a?.fix, 200),
+  };
 }
 
 

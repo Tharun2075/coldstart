@@ -1,7 +1,7 @@
 // P18 fix 3: the README attempt and our retry are kept apart; a retry never turns a README step green.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { verdictOf, FIXED_LABEL } from "../src/validate.ts";
+import { verdictOf, FIXED_LABEL, sanitizeSteps } from "../src/validate.ts";
 import { attemptOf, MAX_RETRIES_PER_JOB } from "../runner/execute.mjs";
 
 const server = (extra: any = {}) => ({ index: 1, kind: "server", command: "npm start", status: "passed", http_status: 200,
@@ -38,4 +38,20 @@ test("attempt records are bounded and typed", () => {
   assert.equal(a.command.length, 300); assert.equal(a.fix?.length, 200); assert.equal(a.exit_code, 2);
   assert.equal(attemptOf("c", undefined, "timed_out", null).exit_code, null);
   assert.ok(MAX_RETRIES_PER_JOB >= 1 && MAX_RETRIES_PER_JOB <= 4);
+});
+
+test("the server keeps fixed_by and attempts through its step cleaner, so a fixed green stays labelled", () => {
+  const raw = [install({ fixed_by: "added --legacy-peer-deps", attempts: [
+    { command: "npm install", exit_code: 1, status: "failed", fix: null, extra: "dropped" },
+    { command: "npm install --legacy-peer-deps", exit_code: 0, status: "passed", fix: "added --legacy-peer-deps" },
+    { command: "third", exit_code: 0, status: "passed" }] }), server()];
+  const steps = sanitizeSteps(raw);
+  assert.equal(steps[0].fixed_by, "added --legacy-peer-deps");
+  assert.equal(steps[0].attempts.length, 2);
+  assert.deepEqual(Object.keys(steps[0].attempts[0]).sort(), ["command", "exit_code", "fix", "status"]);
+  const v = run(steps);
+  assert.equal(v.outcome, "started_inferred");
+  assert.equal(v.proof?.label, FIXED_LABEL);
+  // fixed_by on a failed step is dropped
+  assert.equal(sanitizeSteps([install({ status: "failed", exit_code: 1, fixed_by: "x" })])[0].fixed_by, undefined);
 });
