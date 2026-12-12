@@ -224,18 +224,29 @@ because Prune's edge firewall blocked the coverage call. Prune's own dashboard (
 
 ## Tried on real hackathon submissions
 
-We ran the same 10 past HackOdisha project repos twice on 2026-12-12, after making the plan stable: each plan is saved per repo, commit and README, and the second run reuses it (the card says "plan reused from <date>"). Run 1: https://coldstart.picchess.workers.dev/b/bqwaqv7vjbt7k, run 2: https://coldstart.picchess.workers.dev/b/bwwymnz28nklx. **Both runs gave the same outcome for all 10 repos.**
+We ran the same 10 past HackOdisha project repos twice on 2026-12-12, after fixing five greys that were our runner's fault. Run 1: https://coldstart.picchess.workers.dev/b/bmmg6j4tngzkm, run 2: https://coldstart.picchess.workers.dev/b/bt8nu6aabmwb3. **Both runs gave the same outcome for all 10 repos.**
 
-- **Decided: 2.** 1 started (the README's commands brought the app up and it answered HTTP 200) and 1 ran every README step without an error.
+- **Decided: 3.** 2 started (the README's commands brought the app up and it answered HTTP 200) and 1 ran every README step without an error.
 - **README problem: 0.** We only call a README wrong when we can prove it, so this count stays low on purpose.
-- **No quickstart: 0.** A README with shell commands never gets "no quickstart" now. When no plan comes back, a rule-based reader takes the commands.
-- **Grey: 8**, each with its reason on the card:
+- **Our runner's fault: 0** (it was 2 grey cards plus 3 wrong plans in the run before).
+- **Grey: 7**, each with its reason on the card:
+  - 4 need a database or secret keys the README lists (PostgreSQL, MongoDB, a `.env` file). A judge would need them too.
   - 1 app started but answers HTTP 500 on its own port.
-  - 2 stop at a README step: an npm dependency clash on current Node, and a hard-coded macOS font path that Linux does not have. Both are "suspected, not verified".
-  - 3 are our fault, or may be: a `cd` the plan still misses (a `cd` and a `go run` on two lines of one step, and a `cd client` before `npm install`), and a `cd my-project` folder that is not in the repo.
-  - 2 are runner limits: `npm install` ran past our 120 s step limit, and a server printed "running" but we never found the port it serves on.
+  - 2 stop at a README step: an npm dependency clash on current Node, and a failing Python step. Both are "suspected, not verified".
 
-Earlier runs of the same list, before the plan was stable: https://coldstart.picchess.workers.dev/b/bmnxry7jtnp83 (1 started, 2 no quickstart), https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). Those plans came fresh from a language model on each run, so one repo could get a different plan each time. Every card was read against its log by hand before these counts were written.
+What changed for the five rows that were our fault:
+
+| Repo | Before (run of 2026-12-12 morning) | Cause we fixed | After |
+|---|---|---|---|
+| Plasticfoods/HACKODISHA_3.0 | grey: plan missed `cd client` | `cd` lines are folded into the steps that follow | started |
+| dhruvil-1207/hackOdisha-frontend | grey: `cd` and `go run` on two lines of one step | same fold | grey: the server needs PostgreSQL |
+| PekaVengers/HackOdisha | grey: `cd my-project`, a folder not in the repo | a clone/create folder name maps to the repo root | grey: a Python package the README never installs |
+| Gaurav23V/HackOdisha_3.O | grey: `npm install` past our 120 s limit | install steps get 600 s | grey: the server needs MongoDB |
+| Shoaib1M/hackodishav1 | grey: server printed "running on port 5000", port not found | we read the listening ports of the app's processes (log port first) | grey: needs secret keys the README lists |
+
+A port we find still has to answer a real HTTP request before a card says "started".
+
+Earlier runs of the same list: https://coldstart.picchess.workers.dev/b/bqwaqv7vjbt7k and https://coldstart.picchess.workers.dev/b/bwwymnz28nklx (both 2 decided, 2 grey through our runner's fault, before these fixes); before the plan was stable: https://coldstart.picchess.workers.dev/b/bmnxry7jtnp83 (1 started, 2 no quickstart), https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). Those plans came fresh from a language model on each run, so one repo could get a different plan each time. Every card was read against its log by hand before these counts were written.
 
 Colour check: [docs/BRAND-CHECK.md](docs/BRAND-CHECK.md) (app, landing page and README assets against BRAND.lock).
 
