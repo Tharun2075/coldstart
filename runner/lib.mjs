@@ -75,6 +75,17 @@ export async function planCache(op, sha, readme_sha256, entry) {
   }
 }
 
+/** P19 item 2: a README line copied with its shell prompt or a label ("$ ", "PS C:\\app> ", "(venv) $ ",
+ *  "user@host:~/app$ ", "Terminal 1: ") -> the bare command. Lines without a prompt come back unchanged. */
+const LINE_LABEL = /^(?:(?:terminal|tab|shell|window|step)\s*\d+|backend|frontend|server|client|api|web)\s*:\s+(?=\S)/i;
+const LINE_PROMPT = /^(?:\(\.?[\w.-]+\)\s+)?(?:PS(?:\s+[A-Za-z]:\\[^>\n]*)?>\s+|[A-Za-z]:\\[^>\n]*>\s+|[\w.-]+@[\w.-]+:[^$\s]*\$\s+|[$%>]\s+)/;
+export function stripPrompt(line) {
+  const l = String(line ?? "");
+  const lead = /^\s*/.exec(l)[0];
+  const t = l.slice(lead.length).replace(LINE_LABEL, "").replace(LINE_PROMPT, "");
+  return t ? lead + t : l;
+}
+
 /** Validate and normalise extracted steps (PLAN 1.8). Returns {steps, rejected}. */
 export function validateSteps(input) {
   const out = [], rejected = [];
@@ -96,7 +107,7 @@ export function validateSteps(input) {
       continue;
     }
     if (!s || typeof s.command !== "string" || !s.command.trim()) { rejected.push("empty command"); continue; }
-    const command = s.command.trim().slice(0, 1000);
+    const command = s.command.split("\n").map(stripPrompt).join("\n").trim().slice(0, 1000);
     if (/^\s*git\s+clone\b/.test(command)) { rejected.push(`skipped clone: ${command}`); continue; }
     let cwd = typeof s.cwd === "string" && s.cwd.trim() ? s.cwd.trim() : ".";
     cwd = cwd.replace(/^\.\/+/, "") || ".";

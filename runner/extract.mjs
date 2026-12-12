@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
-import { JOB_ID, LICENSE_RE, log, parseWindow, planCache, progress, validateSteps, windowBadge } from "./lib.mjs";
+import { JOB_ID, LICENSE_RE, log, parseWindow, planCache, progress, stripPrompt, validateSteps, windowBadge } from "./lib.mjs";
 import { createHash } from "node:crypto";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
@@ -214,8 +214,8 @@ export function ruleBased(md, repoName) {
       if (!c) continue;
       cmd = c[1].trim();
     } else {
-      if (!relevant || !["", "sh", "bash", "shell", "console", "zsh", "shell-session"].includes(fenceLang)) continue;
-      cmd = line.trim().replace(/^\$\s+/, "").replace(/^>\s+/, "");
+      if (!relevant || !["", "sh", "bash", "shell", "console", "zsh", "shell-session", "powershell", "pwsh", "ps1", "ps", "cmd", "bat", "batch"].includes(fenceLang)) continue;
+      cmd = stripPrompt(line.trim());
     }
     if (!cmd || cmd.startsWith("#")) continue;
     if (/^git\s+clone\b/.test(cmd)) continue;
