@@ -167,3 +167,42 @@ test("fix3: localRefs and resolveRef", () => {
   assert.equal(resolveRef("a/p.html", "/img/x.png", "a"), "a/img/x.png");
   assert.equal(resolveRef("p.html", "my%20pic.png", "."), "my pic.png");
 });
+
+import { requestedFile, uniqueFileCd } from "../runner/cdfold.mjs";
+const st = (command, cwd = ".") => ({ title: command, command, cwd, kind: "command" });
+
+test("fix6: a root step asking for a file found in exactly one folder runs there, and the folder carries", () => {
+  const files = new Set(["README.md", "backend/requirements.txt", "backend/app.py", "frontend/package.json"]);
+  const r = uniqueFileCd([st("pip install -r requirements.txt"), st("python app.py")], files);
+  assert.deepEqual(r.steps.map((s) => s.cwd), ["backend", "backend"]);
+  assert.equal(r.notes[0], "README runs 'pip install -r requirements.txt' at root; requirements.txt is in backend/, we ran it there");
+});
+
+test("fix6: two folders with the file, a file at root, or a step with its own cd stay as written", () => {
+  const two = new Set(["a/app.py", "b/app.py"]);
+  assert.equal(uniqueFileCd([st("python app.py")], two).steps[0].cwd, ".");
+  assert.equal(uniqueFileCd([st("python app.py")], new Set(["app.py", "x/app.py"])).steps[0].cwd, ".");
+  assert.equal(uniqueFileCd([st("cd x\npython app.py")], new Set(["x/app.py"])).steps[0].cwd, ".");
+  assert.equal(uniqueFileCd([st("python app.py")], new Set(["node_modules/p/app.py"])).steps[0].cwd, ".");
+  assert.equal(uniqueFileCd([st("python app.py", "srv")], new Set(["x/app.py"])).steps[0].cwd, "srv");
+});
+
+test("fix6: the carried folder stops when the root has the next step's file and that folder does not", () => {
+  const files = new Set(["api/go.mod", "api/main.go", "package.json"]);
+  const r = uniqueFileCd([st("go run ."), st("npm install"), st("npm start")], files);
+  assert.deepEqual(r.steps.map((s) => s.cwd), ["api", ".", "."]);
+  const nested = uniqueFileCd([st("python src/app.py")], new Set(["svc/src/app.py"]));
+  assert.equal(nested.steps[0].cwd, "svc", "matches the requested path, not only the file name");
+});
+
+test("fix6: requestedFile reads the file each tool asks for", () => {
+  assert.equal(requestedFile("python3 -u main.py --x"), "main.py");
+  assert.equal(requestedFile("pip3 install -r reqs/dev.txt"), "reqs/dev.txt");
+  assert.equal(requestedFile("python -m pip install -r requirements.txt"), "requirements.txt");
+  assert.equal(requestedFile("streamlit run dash.py"), "dash.py");
+  assert.equal(requestedFile("uvicorn app.main:app --reload"), "app/main.py");
+  assert.equal(requestedFile("npm run dev"), "package.json");
+  assert.equal(requestedFile("go run ."), "go.mod");
+  assert.equal(requestedFile("python -m http.server"), null);
+  assert.equal(requestedFile("echo hi"), null);
+});

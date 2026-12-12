@@ -12,7 +12,7 @@ import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
 import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } from "./services.mjs";
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
-import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
+import { COMMAND_LINE, foldCd, hasCommandLines, uniqueFileCd } from "./cdfold.mjs";
 import { detectStandard, inferredNote } from "./infer.mjs";
 import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin, requiresPythonOf } from "./adapt.mjs";
 
@@ -385,7 +385,8 @@ async function main() {
     }
     // P10: README `cd <dir>` lines (and "in the X folder") become the working folder of the steps after them.
     const dirs = await repoDirs(m[1], m[2], plan.sha);
-    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; plan.absent_cd = fc.absent; }
+    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; plan.absent_cd = fc.absent;
+      const uf = uniqueFileCd(plan.steps, dirs.files); plan.steps = uf.steps; plan.cd_notes = [...uf.notes, ...plan.cd_notes]; }
     // P6 runner rules (runner/library.mjs): README clone-target folder, library example in a fresh project.
     const ct = applyCloneTarget(plan.steps, readme, m[1], m[2]);
     const manifests = {};
