@@ -68,6 +68,37 @@ export function guardCd(cmd) {
   return lines.map((l) => (/^\s*cd\s+[^;&|<>`$()]+?\s*$/.test(l) ? `${l} || exit $?` : l)).join("\n");
 }
 
+/** P18 fix 2: the manifest a one-line command needs (npm -> package.json, pip -r -> that file, ...), or null. */
+const MANIFESTS = [
+  [/^(?:npm|yarn|pnpm|bun)(?:\s|$)(?!.*(?:\s-g\b|--global|\bcreate\b|\binit\b|\bdlx\b|\bx\s))/, "package.json"],
+  [/^go\s+(?:run|build|test|mod|get|generate)\b/, "go.mod"],
+  [/^cargo\s/, "Cargo.toml"],
+  [/^composer\s/, "composer.json"],
+  [/^bundle\s/, "Gemfile"],
+  [/^(?:mvn|\.\/mvnw)\s/, "pom.xml"],
+  [/^poetry\s+(?:install|run)\b/, "pyproject.toml"],
+];
+const INSTALL = /^(?:npm\s+(?:install|i|ci)|yarn(?:\s+install)?|pnpm\s+(?:install|i)|bun\s+install|composer\s+install|bundle(?:\s+install)?|poetry\s+install|go\s+mod\s+download|pip3?\s+install|python3?\s+-m\s+pip\s+install)\s*(?:$|\s-)/;
+export function manifestOf(cmd) {
+  const c = String(cmd ?? "").trim();
+  const req = /^(?:pip3?|python3?\s+-m\s+pip)\s+install\s+(?:.*\s)?-r\s+([\w.-]+)\s*$/.exec(c);
+  if (req) return req[1];
+  for (const [re, file] of MANIFESTS) if (re.test(c)) return file;
+  return null;
+}
+/** P18 fix 2: a one-line step whose manifest is missing in the current folder runs in the ONE subfolder that has it
+ *  (a README that forgot `cd client`); an install with the manifest in several subfolders (frontend/ + backend/)
+ *  installs each in its own folder, at most 4. Otherwise the command runs unchanged. The carried folder is not moved. */
+export function inManifestDir(cmd) {
+  const c = String(cmd ?? "").trim();
+  if (!c || c.includes("\n") || /(^|[\s;&|(])cd\s/.test(c)) return cmd;
+  const m = manifestOf(c);
+  if (!m) return cmd;
+  const many = INSTALL.test(c) ? `elif [ "$__cs_n" -gt 1 ]; then __cs_rc=0; while IFS= read -r __cs_d; do echo "[coldstart] no ${m} here; installing in $__cs_d/"; ( cd "$__cs_d" && ${c} ) || __cs_rc=$?; done <<< "$(printf '%s\n' "$__cs_ds" | head -n 4)"; (exit $__cs_rc); ` : "";
+  return `if [ -e ${m} ]; then ${c}; else __cs_ds=$(find . -mindepth 2 -maxdepth 2 -name ${m} -not -path '*/node_modules/*' -not -path './.*' 2>/dev/null | sed 's|^\\./||; s|/[^/]*$||' | sort); __cs_n=$(printf '%s\n' "$__cs_ds" | grep -c .); `
+    + `if [ "$__cs_n" -eq 1 ]; then echo "[coldstart] no ${m} here; ran in $__cs_ds/, the one subfolder that has it"; ( cd "$__cs_ds" && ${c} ); ${many}else ${c}; fi; fi`;
+}
+
 /** P14 fix 1: npm writes the ERESOLVE detail to its own debug log (~/.npm/_logs), not always to the step output.
  *  Reads only logs written during this step (`minutes` back), a few matching lines, each cut short. */
 export function npmLogCmd(minutes) {
@@ -356,7 +387,7 @@ async function main() {
       let run, exited, urls, ready, readyAt, logPort, seen, retried = null;
       for (let attempt = 0; attempt < 2; attempt++) {
       const cmd = retried ? retried.command : adapted(s);
-      run = runAs(guardCd(cmd), cwd, limit, { background: true, venv });
+      run = runAs(inManifestDir(guardCd(cmd)), cwd, limit, { background: true, venv });
       exited = null;
       run.done.then((r) => { exited = r; });
       urls = loopbackVariants(s.ready_url);
@@ -416,7 +447,7 @@ async function main() {
       const retryNote = retried ? `[coldstart] first try failed; ${retried.note}\n` : "";
       s.log_tail = retryNote + readyNote + errNote + tail(stripMark(run.output()));
     } else {
-      const run = runAs(guardCd(adapted(s)), cwd, limit, { venv });
+      const run = runAs(inManifestDir(guardCd(adapted(s))), cwd, limit, { venv });
       // P11: a command that starts an app is a server we did not know about: find its port and probe it.
       let hit = null, exited = null;
       run.done.then((r) => { exited = r; });
@@ -484,7 +515,7 @@ async function main() {
         if (re.venvPython) ok = (await runAs(re.fresh ? freshVenvCmd(re.venvPython) : uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
         if (ok) {
           log(`  retry: ${re.note}`);
-          const again = runAs(guardCd(re.command), cwd, left, { venv: re.venvPython ? DEFAULT_VENV : venv });
+          const again = runAs(inManifestDir(guardCd(re.command)), cwd, left, { venv: re.venvPython ? DEFAULT_VENV : venv });
           r = await again.done;
           killAll();
           out = `[coldstart] first try failed; ${re.note}\n` + again.output();

@@ -255,7 +255,7 @@ export function reusablePlan(e) {
   return e;
 }
 
-export const PLAN_RULES = "p17"; // bump when a plan post-processing rule changes what a cached plan means
+export const PLAN_RULES = "p18"; // bump when a plan post-processing rule changes what a cached plan means
 export const stepsHash = (steps) => createHash("sha256").update(JSON.stringify((steps ?? []).map((s) => [s.kind, s.command, s.cwd]))).digest("hex");
 
 /** Every folder of the repo at this commit (git tree API), or null when unknown (then cd folding is skipped). */

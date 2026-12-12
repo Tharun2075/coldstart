@@ -370,8 +370,6 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
   if (srvErr) return { outcome: "not_verified", started_cold: "unknown", proof: null,
     reason: `server answered HTTP ${srvErr.http_status} at ${srvErr.ready_url_hit || srvErr.ready_url || "the local URL"}: the app started but errored; not proven to be the README's fault` };
   const b = st === "failed" ? blameOf(p.first_failure) : null;
-  // P11: a README `cd X` into a folder absent from the repo tree at this commit is proven from the tree itself,
-  // whatever coverage said: red with the README line quoted.
   // P17: a step ColdStart added (inferred start) failing is our guess failing, never the README's fault.
   if (st === "failed" && Number.isInteger(p.first_failure?.index) && (p.steps ?? []).some((x: any) => x?.inferred && x?.index === p.first_failure.index))
     return { outcome: "not_verified", started_cold: "unknown", proof: null,
