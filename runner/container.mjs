@@ -47,8 +47,23 @@ export function pickFile(paths) {
 const inside = (root, p) => { const r = relative(root, p); return r === "" || (!r.startsWith("..") && !isAbsolute(r)); };
 const real = (p) => { try { return realpathSync(p); } catch { return null; } };
 
-/** Reasons to refuse a compose file, from `docker compose config --format json` (fully resolved). Anything that
- *  reaches the host (privileges, host namespaces, devices, binds or files outside the clone) is refused. */
+/** P15 allowlist. Only these keys may appear in the NORMALISED model (`docker compose config --format json`);
+ *  any other key (provider, models, develop, privileged, cap_add, devices, network_mode, pid, secrets, ...) is
+ *  refused, so a key Compose adds tomorrow fails closed. `x-*` extension keys are inert and allowed. */
+const TOP_KEYS = new Set(["name", "services", "networks", "volumes"]);
+const SERVICE_KEYS = new Set(["image", "build", "command", "entrypoint", "environment", "env_file", "ports", "expose",
+  "depends_on", "working_dir", "healthcheck", "restart", "volumes", "user", "tmpfs", "labels", "container_name",
+  "stdin_open", "tty", "init", "networks", "hostname", "pull_policy", "platform", "stop_signal", "stop_grace_period"]);
+const BUILD_KEYS = new Set(["context", "dockerfile", "args", "target"]);
+const VOLUME_KEYS = new Set(["type", "source", "target", "read_only", "volume", "bind", "tmpfs", "consistency"]);
+const NET_KEYS = new Set(["name", "ipam", "internal", "attachable"]);
+const ext = (k) => String(k).startsWith("x-");
+const short = (k) => printable(k, 30);
+const empty = (v) => v == null || (typeof v === "object" && !Object.keys(v).length);
+
+/** Reasons to refuse a compose file, from `docker compose config --format json` (fully resolved): an ALLOWLIST of
+ *  top-level, service, build, volume and network keys, plus binds, env files and build contexts inside the clone.
+ *  Each reason reads "compose uses <key>" or "<thing> outside the repository"; the card adds "not run for safety". */
 export function composeProblems(cfg, root) {
   const out = [];
   const within = (p, label) => {
@@ -57,39 +72,45 @@ export function composeProblems(cfg, root) {
     const r = real(abs) ?? abs;
     if (!inside(root, r)) out.push(`${label} outside the repository`);
   };
-  if (!cfg || typeof cfg !== "object" || !cfg.services || typeof cfg.services !== "object") return ["no services"];
+  if (!cfg || typeof cfg !== "object" || Array.isArray(cfg) || !cfg.services || typeof cfg.services !== "object") return ["no services"];
+  for (const k of Object.keys(cfg)) if (!TOP_KEYS.has(k) && !ext(k)) out.push(`compose uses ${short(k)}`);
   for (const [name, s] of Object.entries(cfg.services)) {
-    const at = `service ${String(name).slice(0, 40)}`;
-    if (!s || typeof s !== "object") { out.push(`${at}: not an object`); continue; }
-    for (const k of ["privileged", "cap_add", "devices", "device_cgroup_rules", "security_opt", "cgroup_parent", "runtime", "volumes_from", "gpus", "oom_kill_disable", "isolation", "credential_spec", "use_api_socket"])
-      if (s[k] !== undefined && s[k] !== false && !(Array.isArray(s[k]) && !s[k].length)) out.push(`${at}: ${k}`);
-    for (const k of ["network_mode", "pid", "ipc", "uts", "userns_mode", "cgroup"])
-      if (typeof s[k] === "string" && /^(host|container:|service:)/.test(s[k]) && !(k === "network_mode" && s[k].startsWith("service:"))) out.push(`${at}: ${k} ${s[k].slice(0, 20)}`);
+    const at = `service ${short(name)}`;
+    if (!s || typeof s !== "object" || Array.isArray(s)) { out.push(`${at}: not an object`); continue; }
+    for (const k of Object.keys(s)) if (!SERVICE_KEYS.has(k) && !ext(k)) out.push(`compose uses ${short(k)}`);
     for (const v of Array.isArray(s.volumes) ? s.volumes : []) {
-      const t = v?.type ?? "volume";
-      if (t === "bind") within(v.source, `${at}: bind mount`);
-      else if (t !== "volume" && t !== "tmpfs") out.push(`${at}: ${String(t).slice(0, 20)} mount`);
+      if (!v || typeof v !== "object") { out.push(`${at}: volume entry`); continue; }
+      for (const k of Object.keys(v)) if (!VOLUME_KEYS.has(k)) out.push(`compose uses volumes.${short(k)}`);
+      const t = v.type ?? "volume";
+      if (t === "bind") { if (typeof v.source !== "string" || !v.source) out.push(`${at}: bind mount without a source`); else within(v.source, `${at}: bind mount`); }
+      else if (t !== "volume" && t !== "tmpfs") out.push(`compose uses a ${short(t)} mount`);
     }
     for (const f of Array.isArray(s.env_file) ? s.env_file : s.env_file ? [s.env_file] : []) within(typeof f === "string" ? f : f?.path, `${at}: env_file`);
+    for (const [n, v] of s.networks && typeof s.networks === "object" && !Array.isArray(s.networks) ? Object.entries(s.networks) : [])
+      if (!empty(v) && Object.keys(v).some((k) => k !== "aliases")) out.push(`compose uses networks.${short(n)} options`);
     const b = s.build;
-    if (b && typeof b === "object") {
-      if (typeof b.context === "string" && /^[a-z][a-z0-9+.-]*:\/\//i.test(b.context)) out.push(`${at}: remote build context`);
+    if (b !== undefined) {
+      if (!b || typeof b !== "object") { out.push(`${at}: build is not resolved`); continue; }
+      for (const k of Object.keys(b)) if (!BUILD_KEYS.has(k)) out.push(`compose uses build.${short(k)}`);
+      if (typeof b.context !== "string" || /^[a-z][a-z0-9+.-]*:\/\//i.test(b.context) || /^[\w.-]+@[\w.-]+:/.test(b.context)) out.push(`${at}: remote build context`);
       else {
-        within(b.context ?? ".", `${at}: build context`);
-        if (typeof b.dockerfile === "string") within(isAbsolute(b.dockerfile) ? b.dockerfile : resolve(root, b.context ?? ".", b.dockerfile), `${at}: dockerfile`);
+        within(b.context, `${at}: build context`);
+        if (typeof b.dockerfile === "string") within(isAbsolute(b.dockerfile) ? b.dockerfile : resolve(b.context, b.dockerfile), `${at}: dockerfile`);
       }
-      for (const k of ["secrets", "ssh", "additional_contexts", "entitlements", "privileged"])
-        if (b[k] !== undefined && b[k] !== false && !(Array.isArray(b[k]) && !b[k].length) && !(typeof b[k] === "object" && !Object.keys(b[k]).length)) out.push(`${at}: build ${k}`);
-      if (typeof b.network === "string" && b.network !== "default") out.push(`${at}: build network ${b.network.slice(0, 20)}`);
     }
   }
-  for (const [n, v] of Object.entries(cfg.volumes ?? {})) if (v && (v.driver_opts || (v.driver && v.driver !== "local"))) out.push(`volume ${String(n).slice(0, 40)}: driver options`);
-  for (const top of ["secrets", "configs"]) for (const [n, v] of Object.entries(cfg[top] ?? {})) {
-    if (v?.file) within(v.file, `${top} ${String(n).slice(0, 40)}`);
-    if (v?.environment) out.push(`${top} ${String(n).slice(0, 40)}: from the host environment`);
+  for (const [n, v] of Object.entries(cfg.volumes ?? {}))
+    if (v && Object.keys(v).some((k) => k !== "name")) out.push(`compose uses volume ${short(n)} options`);
+  for (const [n, v] of Object.entries(cfg.networks ?? {})) {
+    if (!v || typeof v !== "object") continue;
+    if (Object.keys(v).some((k) => !NET_KEYS.has(k)) || !empty(v.ipam)) out.push(`compose uses network ${short(n)} options`);
   }
   return [...new Set(out)];
 }
+
+/** Keys refused on the RAW text too (before `config` reads anything): provider/models run or pull things on the
+ *  host, extends/include read other files. Escaped spellings ("\x70rovider") still reach composeProblems. */
+export const RAW_KEYS = /(?:^|[\s{,"'-])(provider|models|extends|include)["']?\s*:/m;
 
 /** Before `docker compose config` reads anything: refuse a compose file whose file-reading keys (env_file,
  *  extends/include file or path, label_file) point outside the repository (absolute, ~, $VAR or ..), and any
@@ -246,16 +267,19 @@ async function startDockerfile(root, file) {
 async function startCompose(root, file) {
   const f = join(root, file), dir = dirname(f);
   const links = outsideLinks(root);
-  if (links.length) return { reason: "refused (a symlink in the repository points outside it)" };
-  const raw = rawComposeProblems(readFileSync(f, "utf8"));
-  if (raw.length) return { reason: `refused (${raw.slice(0, 3).join("; ")})` };
+  if (links.length) return { reason: "a symlink in the repository points outside it, not run for safety" };
+  const text = readFileSync(f, "utf8");
+  const key = RAW_KEYS.exec(text);
+  if (key) return { reason: `compose uses ${key[1]}, not run for safety` };
+  const raw = rawComposeProblems(text);
+  if (raw.length) return { reason: `${raw.slice(0, 3).join("; ")}, not run for safety` };
   // Fixed text on failure: config errors can quote files it read, and only our own words reach the card.
   const c = run("docker", ["compose", "-p", "cs", "-f", f, "config", "--format", "json"], { cwd: dir, seconds: 30 });
   if (!c.ok) return { reason: "the compose file did not parse (docker compose config failed)" };
   let cfg;
   try { cfg = JSON.parse(c.out); } catch { return { reason: "compose config was not JSON" }; }
   const bad = composeProblems(cfg, root);
-  if (bad.length) return { reason: `refused (${bad.slice(0, 3).join("; ")})` };
+  if (bad.length) return { reason: `${bad.slice(0, 3).join("; ")}, not run for safety` };
   const up = run("docker", ["compose", "-p", "cs", "-f", f, "up", "-d", "--build", "--quiet-pull"], { cwd: dir, seconds: 240 });
   if (!up.ok) return { reason: up.timedOut ? "docker compose up timed out after 4 minutes" : `docker compose up failed: ${up.tail}` };
   const ports = parseComposePs(run("docker", ["compose", "-p", "cs", "-f", f, "ps", "--format", "json"], { cwd: dir, seconds: 30 }).out).slice(0, 12);

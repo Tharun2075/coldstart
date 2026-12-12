@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { composeProblems, outsideLinks, parseComposePs, parseDockerPort, pickFile, rawComposeProblems, useContainer, validateContainer } from "../runner/container.mjs";
+import { composeProblems, outsideLinks, parseComposePs, parseDockerPort, pickFile, RAW_KEYS, rawComposeProblems, useContainer, validateContainer } from "../runner/container.mjs";
 import { buildFinal, containerArtifact, pinnedJson } from "../runner/publish.mjs";
 import { verdictOf } from "../src/validate.ts";
 
@@ -73,6 +73,12 @@ test("artifact file: size cap before parsing, missing file is null", () => {
     assert.equal(containerArtifact(join(d, "big.json"), plan()), null);
     assert.equal(containerArtifact(join(d, "none.json"), plan()), null);
     assert.equal(containerArtifact(undefined, plan()), null);
+    // P15: pinned like cs-result; a forged or swapped file, an empty pin or a non-hex pin is no artifact.
+    const want = createHash("sha256").update(readFileSync(join(d, "ok.json"))).digest("hex");
+    assert.equal(containerArtifact(join(d, "ok.json"), plan(), want).host_port, 49153);
+    assert.equal(containerArtifact(join(d, "ok.json"), plan(), "b".repeat(64)), null);
+    assert.equal(containerArtifact(join(d, "ok.json"), plan(), ""), null);
+    assert.equal(containerArtifact(join(d, "ok.json"), plan(), want.toUpperCase()), null);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -111,6 +117,48 @@ test("compose: anything that reaches the host is refused", () => {
     mkdirSync(join(root, "app"));
     symlinkSync("/etc", join(root, "app", "escape"));
     assert.deepEqual(outsideLinks(root), ["app/escape"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("P15 compose allowlist: provider, models, include, extends and host access are refused as 'compose uses <key>'", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "p15-root-")));
+  try {
+    // A normal web + db file exactly as `docker compose config --format json` prints it: still allowed.
+    const ok = {
+      name: "cs",
+      services: {
+        web: { build: { context: root, dockerfile: "Dockerfile" }, command: null, entrypoint: null, depends_on: { db: { condition: "service_started", required: true } },
+          environment: { DB: "db" }, networks: { default: null }, ports: [{ mode: "ingress", target: 80, published: "8080", protocol: "tcp" }],
+          volumes: [{ type: "bind", source: join(root, "static"), target: "/srv", read_only: true, bind: {} }], restart: "unless-stopped" },
+        db: { image: "postgres:16", command: null, entrypoint: null, networks: { default: null }, healthcheck: { test: ["CMD", "pg_isready"] },
+          volumes: [{ type: "volume", source: "data", target: "/var/lib/postgresql/data", volume: {} }] },
+      },
+      networks: { default: { name: "cs_default", ipam: {} } },
+      volumes: { data: { name: "cs_data" } },
+    };
+    assert.deepEqual(composeProblems(ok, root), []);
+    const svc = (s) => ({ services: { web: { image: "nginx", ...s } } });
+    for (const [key, cfg] of [
+      ["provider", svc({ provider: { type: "sh", options: {} } })],
+      ["models", svc({ models: { m: null } })],
+      ["models", { services: { web: { image: "x" } }, models: { m: { model: "ai/x" } } }],
+      ["include", { services: { web: { image: "x" } }, include: [{ path: ["../o.yml"] }] }],
+      ["extends", svc({ extends: { file: "/etc/c.yml", service: "a" } })],
+      ["privileged", svc({ privileged: true })],
+      ["network_mode", svc({ network_mode: "host" })],
+      ["develop", svc({ develop: { watch: [] } })],
+      ["secrets", { services: { web: { image: "x" } }, secrets: { k: { file: "/etc/shadow" } } }],
+    ]) assert.ok(composeProblems(cfg, root).includes(`compose uses ${key}`), key);
+    assert.ok(composeProblems(svc({ volumes: [{ type: "bind", source: "/home/runner", target: "/h" }] }), root).some((r) => /outside the repository/.test(r)));
+    assert.ok(composeProblems({ ...ok, networks: { n: { driver: "host" } } }, root).length);
+    assert.ok(composeProblems({ ...ok, volumes: { d: { driver_opts: { device: "/" } } } }, root).length);
+    assert.ok(composeProblems({ ...ok, networks: { n: { external: true } } }, root).length);
+    assert.deepEqual(composeProblems({ ...ok, "x-note": 1 }, root), []);
+    // Raw text: the four keys are refused before `config` ever runs.
+    for (const text of ["services:\n  x:\n    provider:\n      type: sh\n", "models:\n  m:\n    model: ai/x\n",
+      "include:\n  - other.yml\n", "services:\n  web:\n    extends: {service: b}\n", '{"services":{"x":{"provider":{"type":"sh"}}}}'])
+      assert.ok(RAW_KEYS.test(text), text);
+    assert.ok(!RAW_KEYS.test("services:\n  web:\n    image: nginx\n    environment:\n      MODEL_PROVIDER: x\n"));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -167,12 +215,16 @@ const job = YML.slice(YML.indexOf("\n  container:\n"));
 test("workflow: the container job holds nothing worth stealing", () => {
   assert.ok(YML.indexOf("\n  container:\n") > YML.indexOf("\n  publish:\n"), "after publish, so the execute..publish slice check stays valid");
   assert.match(job, /\n    permissions: \{\}\n/);
-  for (const bad of ["secrets.", "id-token", "github.token", "GITHUB_TOKEN", "HMAC", "outputs:", "contents:", "setup-node", "cache"])
+  for (const bad of ["secrets.", "id-token", "github.token", "GITHUB_TOKEN", "HMAC", "contents:", "setup-node", "cache"])
     assert.ok(!job.includes(bad), `container job mentions ${bad}`);
   assert.match(job, /persist-credentials: false/);
   assert.match(job, /\n    timeout-minutes: \d\n/);
   assert.match(job, /container\.mjs[^\n]*\n|timeout-minutes: 7\n\s+run: node bundle\/runner\/container\.mjs/);
   assert.match(job, /sha256sum -c/);
+  // P15: its only output is the sha256 pin of its own artifact, which publish checks.
+  assert.match(job, /\n    outputs:\n      container_sha256: \$\{\{ steps\.pin\.outputs\.container_sha256 \}\}\n    steps:/);
+  assert.equal((job.match(/^    outputs:/gm) || []).length, 1);
+  assert.match(YML, /CONTAINER_SHA256: \$\{\{ needs\.container\.outputs\.container_sha256 \}\}/);
 });
 
 test("workflow: publish waits for the container job and pins plan and result", () => {
