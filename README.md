@@ -224,15 +224,18 @@ because Prune's edge firewall blocked the coverage call. Prune's own dashboard (
 
 ## Tried on real hackathon submissions
 
-We ran 10 past HackOdisha project repos as one batch: https://coldstart.picchess.workers.dev/b/b79akaap39cay
+We ran the same 10 past HackOdisha project repos again on 2026-12-12, after adding a throwaway database (Postgres, MongoDB, MySQL or Redis, started only when the README or `.env.example` names it) and naming server errors on the card: https://coldstart.picchess.workers.dev/b/bmnxry7jtnp83
 
-- **Decided: 3** (all started: the README's commands brought the app up and it answered HTTP 200).
-- **README problem: 0.**
+- **Decided: 1** (started: the README's commands brought the app up and it answered HTTP 200).
+- **README problem: 0.** We only call a README wrong when we can prove it, so this count stays low on purpose.
+- **No quickstart: 2.** The README has no commands to run the project.
 - **Grey: 7**, each with its reason on the card:
-  - 1 blamed on our runner: a Next.js app; our probe now reaches it on the port its log prints, but the app answers HTTP 500 to `/`, so the card shows our 120-second step limit instead of naming the 500. Grey, not counted against the repo.
-  - 6 not verified: two need a database and one needs MetaMask (the card says "needs a database / secret keys the README lists; a judge would need them too", or the same for an outside account); one has an npm dependency clash; one README step exits with code 254; one now runs its README `pip install` line, then stops on a hard-coded macOS font path (`/System/Library/Fonts/Supplemental/Georgia.ttf`) that a Linux machine does not have.
+  - 1 app started, but it answers HTTP 500 on its own port. The card now says "server answered HTTP 500 on the runner's loopback (port 3000, path /)" and no longer shows a step time limit.
+  - 2 stop at a README step: an npm dependency clash on current Node, and a hard-coded macOS font path (`/System/Library/Fonts/Supplemental/Georgia.ttf`) that Linux does not have. Both are "suspected, not verified".
+  - 1 is our fault: the README says `cd client` and then `npm install`, but our plan dropped the `cd`.
+  - 3 need something a judge would also need: `.env` secret keys, a Go backend with a database, or a browser wallet.
 
-The first batch (https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti) had the same 3 decided and 2 greys blamed on our runner. Both runner faults are fixed: the probe keeps trying the port the server log prints for up to 60 s more (a log line only extends the wait; the HTTP answer is still required), and README `pip install` lines are no longer dropped from the plan. Each of those two repos then hit the next problem listed above, so the decided count did not change. Every grey card was read against its log by hand before this count was written.
+Earlier runs of the same list: https://coldstart.picchess.workers.dev/b/b79akaap39cay (3 started, 7 grey) and https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti (3 started). The plan is read from each README by a language model, so one repo can get a different plan on each run. Two repos that started before got "no quickstart" or a `cd` into a folder the repo does not have this time. Every card was read against its log by hand before these counts were written.
 
 Colour check: [docs/BRAND-CHECK.md](docs/BRAND-CHECK.md) (app, landing page and README assets against BRAND.lock).
 
