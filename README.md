@@ -117,6 +117,12 @@ Rules that keep red honest:
 3. Open any row's card for the full evidence: commands, exit codes, logs, screenshot, the GitHub Actions run.
 4. Share the batch URL `/b/{batch_id}` with the other judges.
 
+**For organisers:** request a judge token; batch limit 40 repos, 40 runs/hour (visitors: 10 repos, 12 runs/hour).
+Send it as `Authorization: Bearer <token>` on `POST /api/batches`. The token's budget is counted per token in
+the Durable Object, apart from visitor budgets, and is refused past 40 runs in an hour. `/batch` shows the
+measured throughput (`GET /api/throughput`): repos per hour from the median of real run times over the last
+50 finished runs, times the 4 parallel machines, capped by the global dispatch budget.
+
 ## Architecture
 
 ```mermaid
@@ -221,8 +227,8 @@ ColdStart executes arbitrary public code, so a run is split into three jobs:
 - **publish** (trusted): reads the execute result as data, recomputes the verdict, signs the final callback.
 
 Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per step, an 8-minute execute budget (12-minute whole-run timer),
-16 KB log tail per step; at most 4 runs at once; 12 runs per hour per visitor (a batch counts one per
-repo); batches of at most 10. Isolation is a throwaway VM, not a perfect boundary: outbound network
+16 KB log tail per step; at most 4 runs at once; 12 runs per hour per visitor, 40 per organiser token (a batch counts one per
+repo); batches of at most 10 (40 with an organiser token). Isolation is a throwaway VM, not a perfect boundary: outbound network
 stays open because installs need it. Please do not submit sensitive or malicious repositories.
 
 ## Security, proven
@@ -295,7 +301,7 @@ npx wrangler kv namespace create RUNS      # put the id in wrangler.jsonc
 npx wrangler secret put GITHUB_TOKEN       # token with actions:write on your runner repo
 npx wrangler secret put CALLBACK_HMAC_SECRET
 npx wrangler secret put IP_SALT
-npx wrangler secret put ADMIN_TOKEN        # optional: lets the gallery seeder skip the per-visitor limit
+npx wrangler secret put ADMIN_TOKEN        # optional: organiser/judge token (40 repos per batch, 40 runs/hour per token)
 npm run deploy
 ```
 

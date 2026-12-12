@@ -3,7 +3,7 @@
 // A single instance ("global") serialises every write, and transactionSync gives
 // all-or-nothing updates. KV only holds read snapshots (see index.ts).
 import { DurableObject } from "cloudflare:workers";
-import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDispatch } from "./db";
+import { casCard, findOpenJob, refundQuota, reserveQuota, dispatchLeft, takeDispatch, recentDurations } from "./db";
 import { cleanStepEvent, finalBindingError, sanitizeChecks, sanitizeCoverage, verdictOf, TERMINAL } from "./validate";
 export { TERMINAL };
 
@@ -105,10 +105,13 @@ export class Store extends DurableObject {
   }
 
   /** Reserve per-IP quota BEFORE any GitHub lookup (a batch counts as one run per URL). */
-  reserve(ip_hash: string, n: number, max_per_hour: number, admin: boolean) {
+  reserve(ip_hash: string, n: number, max_per_hour: number) {
     return this.ctx.storage.transactionSync(() =>
-      reserveQuota(this.sql, ip_hash, Math.floor(Date.now() / 3600000), n, max_per_hour, admin));
+      reserveQuota(this.sql, ip_hash, Math.floor(Date.now() / 3600000), n, max_per_hour));
   }
+
+  /** Real run times of recent finished runs (for the measured runs-per-hour on /batch). */
+  durations() { return recentDurations(this.sql, 50); }
 
   refund(ip_hash: string, n: number) {
     this.ctx.storage.transactionSync(() => refundQuota(this.sql, ip_hash, Math.floor(Date.now() / 3600000), n));

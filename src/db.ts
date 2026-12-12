@@ -17,11 +17,12 @@ export function findOpenJob(sql: Sql, repo_key: string, w: Window): string | nul
   return r.length ? String(r[0].job_id) : null;
 }
 
-/** Reserve n runs of the per-IP hourly quota before any GitHub lookup. Admin skips the limit only. */
-export function reserveQuota(sql: Sql, ip_hash: string, hour: number, n: number, max: number, admin: boolean) {
+/** Reserve n runs of an hourly quota before any GitHub lookup. The key is a visitor's IP hash or
+ *  "tok:<hash>" for an organiser token; every key has a limit, the token's is just higher. */
+export function reserveQuota(sql: Sql, ip_hash: string, hour: number, n: number, max: number) {
   const r = sql.exec(`SELECT n FROM rate WHERE ip_hash=? AND hour=?`, ip_hash, hour).toArray();
   const used = r.length ? Number(r[0].n) : 0;
-  if (!admin && used + n > max) return { ok: false as const, left: Math.max(0, max - used) };
+  if (used + n > max) return { ok: false as const, left: Math.max(0, max - used) };
   sql.exec(`INSERT INTO rate(ip_hash,hour,n) VALUES(?,?,?) ON CONFLICT(ip_hash,hour) DO UPDATE SET n=n+?`, ip_hash, hour, n, n);
   sql.exec(`DELETE FROM rate WHERE hour < ?`, hour - 24);
   return { ok: true as const, left: Math.max(0, max - used - n) };
@@ -53,4 +54,24 @@ export function takeDispatch(sql: Sql, hour: number, n: number) {
   if (n <= 0) return;
   sql.exec(`INSERT INTO dispatch(hour,n) VALUES(?,?) ON CONFLICT(hour) DO UPDATE SET n=n+?`, hour, n, n);
   sql.exec(`DELETE FROM dispatch WHERE hour < ?`, hour - 24);
+}
+
+/** Measured throughput from real run times: N runners in parallel, each run taking the median
+ *  measured time (runner start -> card), capped by the global dispatch budget. */
+export function measuredThroughput(durations_ms: number[], active: number, dispatch_cap: number) {
+  const d = durations_ms.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  if (!d.length) return { sample: 0, median_run_s: null, runs_per_hour: null };
+  const mid = d.length >> 1;
+  const median = d.length % 2 ? d[mid] : (d[mid - 1] + d[mid]) / 2;
+  return { sample: d.length, median_run_s: Math.round(median / 1000),
+    runs_per_hour: Math.min(dispatch_cap, Math.floor((active * 3600000) / median)) };
+}
+
+/** Run times (ms) of the last `limit` finished runs, from the timing the store records. */
+export function recentDurations(sql: Sql, limit = 50): number[] {
+  return sql.exec(`SELECT json_extract(payload_json,'$.timing.running_at') AS a, json_extract(payload_json,'$.timing.finished_at') AS b
+                   FROM runs WHERE status IN ('passed','failed','incomplete','no_quickstart')
+                   AND json_extract(payload_json,'$.timing.finished_at') IS NOT NULL
+                   ORDER BY created_ms DESC LIMIT ?`, limit).toArray()
+    .map((r: any) => Date.parse(String(r.b)) - Date.parse(String(r.a))).filter((x) => Number.isFinite(x) && x > 0);
 }

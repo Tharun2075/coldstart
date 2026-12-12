@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { casCard, findOpenJob, refundQuota, reserveQuota } from "../src/db.ts";
+import { casCard, findOpenJob, measuredThroughput, recentDurations, refundQuota, reserveQuota } from "../src/db.ts";
 
 function db() {
   const d = new DatabaseSync(":memory:");
@@ -48,9 +48,33 @@ test("dedupe reuses an open job only when the hackathon window matches", () => {
 
 test("quota is reserved for the whole batch up front; refused batch reserves nothing; refunds work", () => {
   const { sql } = db();
-  assert.deepEqual(reserveQuota(sql, "ip", 1, 10, 12, false), { ok: true, left: 2 });
-  assert.deepEqual(reserveQuota(sql, "ip", 1, 3, 12, false), { ok: false, left: 2 });
+  assert.deepEqual(reserveQuota(sql, "ip", 1, 10, 12), { ok: true, left: 2 });
+  assert.deepEqual(reserveQuota(sql, "ip", 1, 3, 12), { ok: false, left: 2 });
   refundQuota(sql, "ip", 1, 4);
-  assert.deepEqual(reserveQuota(sql, "ip", 1, 6, 12, false), { ok: true, left: 0 });
-  assert.equal(reserveQuota(sql, "ip", 1, 10, 12, true).ok, true); // admin bypasses the per-IP limit only
+  assert.deepEqual(reserveQuota(sql, "ip", 1, 6, 12), { ok: true, left: 0 });
+  assert.equal(reserveQuota(sql, "ip", 1, 1, 12).ok, false);
+});
+
+test("organiser token: own budget (40/hour) higher than a visitor's (12/hour), still enforced; next hour resets", () => {
+  const { sql } = db();
+  assert.equal(reserveQuota(sql, "tok:abc", 1, 40, 40).ok, true);   // a 40-repo batch fits the token budget
+  assert.deepEqual(reserveQuota(sql, "tok:abc", 1, 1, 40), { ok: false, left: 0 }); // 41st run this hour refused
+  assert.equal(reserveQuota(sql, "ip", 1, 12, 12).ok, true);       // visitors keep their own separate count
+  assert.equal(reserveQuota(sql, "ip", 1, 1, 12).ok, false);
+  assert.equal(reserveQuota(sql, "tok:abc", 2, 40, 40).ok, true);   // new clock hour
+});
+
+test("measured throughput: parallel runners x median real run time, capped by the dispatch budget", () => {
+  assert.deepEqual(measuredThroughput([], 4, 60), { sample: 0, median_run_s: null, runs_per_hour: null });
+  assert.deepEqual(measuredThroughput([300000, 240000, 600000], 4, 60), { sample: 3, median_run_s: 300, runs_per_hour: 48 });
+  assert.equal(measuredThroughput([60000, 60000], 4, 60).runs_per_hour, 60); // 240 possible, budget caps at 60
+  // run times come from the store's own timing (running_at -> finished_at) of finished runs only
+  const { d, sql } = db();
+  d.exec(`ALTER TABLE runs ADD COLUMN created_ms INTEGER NOT NULL DEFAULT 0`);
+  const put = (id: string, status: string, timing: any, ms: number) => d.prepare(`INSERT INTO runs(job_id,repo_key,status,payload_json,created_ms) VALUES(?,?,?,?,?)`)
+    .run(id, "a/b", status, JSON.stringify({ timing }), ms);
+  put("j1", "passed", { running_at: "2026-12-12T08:00:00Z", finished_at: "2026-12-12T08:05:00Z" }, 1);
+  put("j2", "failed", { running_at: "2026-12-12T08:00:00Z", finished_at: "2026-12-12T08:03:00Z" }, 2);
+  put("j3", "running", { running_at: "2026-12-12T08:00:00Z" }, 3);
+  assert.deepEqual(recentDurations(sql).sort(), [180000, 300000]);
 });

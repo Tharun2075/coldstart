@@ -20,6 +20,7 @@
     "WORKFLOW_REF": "main",
     "MAX_ACTIVE_JOBS": "4",
     "MAX_JOBS_PER_IP_HOUR": "12",
+    "MAX_JOBS_PER_TOKEN_HOUR": "40",
     "MAX_DISPATCH_PER_HOUR": "60",
     "MAX_REPO_KB": "204800"
   }

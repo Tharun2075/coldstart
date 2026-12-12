@@ -43,6 +43,19 @@ function form() {
   });
 }
 
+// Measured throughput from real run times (GET /api/throughput); limits come from the server too.
+async function tput() {
+  const t = document.getElementById("tput");
+  try {
+    const m = await (await fetch("/api/throughput")).json();
+    const lim = m.limits || {};
+    const org = lim.organiser ? ` Organisers with a judge token: up to ${lim.organiser.batch} repos per batch, ${lim.organiser.per_hour} runs per hour.` : "";
+    t.textContent = m.runs_per_hour
+      ? `Measured: about ${m.runs_per_hour} repositories per hour (${m.parallel} clean machines in parallel, median run ${Math.round(m.median_run_s / 60 * 10) / 10} min over the last ${m.sample} runs).${org}`
+      : `No finished runs measured yet.${org}`;
+  } catch { t.textContent = "Throughput unavailable right now."; t.className = "state-msg error"; }
+}
+
 // ---------- table ----------
 const view = document.getElementById("table-view");
 const fmt = (iso) => (iso ? new Date(iso).toISOString().replace("T", " ").slice(0, 16) : "?");
@@ -111,4 +124,4 @@ if (id) {
   view.hidden = false;
   view.replaceChildren(el("div", { class: "skeleton w50" }), el("div", { class: "skeleton w80" }), el("p", { class: "state-msg", text: "Loading batch…" }));
   tick();
-} else form();
+} else { form(); tput(); }

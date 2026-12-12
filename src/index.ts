@@ -5,6 +5,7 @@ import { publicCard, publicGalleryDoc, publicRow, withSecurityHeaders } from "./
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { Store, TERMINAL, type Payload } from "./store";
 import { admit, memo } from "./batch";
+import { measuredThroughput } from "./db";
 import { allowedEvents, verifyHmacParts } from "./auth";
 import { blameOf, fuelerExport, galleryCounts, JPEG_RE, parseRepoUrl, parseWindow, sanitizeSteps, str } from "./validate";
 
@@ -25,6 +26,7 @@ export interface Env {
   MAX_ACTIVE_JOBS: string;
   MAX_JOBS_PER_IP_HOUR: string;
   MAX_DISPATCH_PER_HOUR?: string;
+  MAX_JOBS_PER_TOKEN_HOUR?: string;
   MAX_REPO_KB: string;
 }
 
@@ -103,10 +105,15 @@ async function checkRepo(env: Env, raw: unknown): Promise<RepoCheck> {
 const checkRepoCached = (env: Env) => memo((u) => checkRepo(env, u), 5 * 60 * 1000, (r) => r.ok || r.status === 422 || r.status === 400);
 
 async function isAdmin(env: Env, req: Request) {
+  return (await tokenKey(env, req)) !== null;
+}
+
+/** Organiser (judge) token -> its own quota key "tok:<digest>", or null when absent or wrong. */
+async function tokenKey(env: Env, req: Request): Promise<string | null> {
   const t = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-  if (!env.ADMIN_TOKEN || !t) return false;
+  if (!env.ADMIN_TOKEN || !t) return null;
   const [a, b] = await Promise.all([sha256hex(`adm|${t}`), sha256hex(`adm|${env.ADMIN_TOKEN}`)]);
-  return a === b; // compare digests, not the secret itself
+  return a === b ? `tok:${a.slice(0, 32)}` : null; // compare digests, not the secret itself
 }
 
 async function ipHash(env: Env, req: Request) {
@@ -138,7 +145,7 @@ async function createJob(req: Request, env: Env, origin: string, ctx: ExecutionC
   if (!parseRepoUrl(body?.repo_url)) return json({ error: "Use a public GitHub repository URL like https://github.com/owner/repo (no branches, paths or credentials)." }, 400);
   const ip_hash = await ipHash(env, req);
   const s = store(env);
-  const a = await admit([String(body.repo_url)], (n) => s.reserve(ip_hash, n, Number(env.MAX_JOBS_PER_IP_HOUR), false) as any,
+  const a = await admit([String(body.repo_url)], (n) => s.reserve(ip_hash, n, Number(env.MAX_JOBS_PER_IP_HOUR)) as any,
     checkRepoCached(env));
   if (!a.ok) return json({ error: RATE_MSG(a.left) }, 429, { "retry-after": "600" });
   const c = a.results[0];
@@ -157,6 +164,11 @@ async function createJob(req: Request, env: Env, origin: string, ctx: ExecutionC
 
 // ---------- batches ----------
 const MAX_BATCH = 10;
+const LIMITS = (env: Pick<Env, "MAX_JOBS_PER_IP_HOUR" | "MAX_JOBS_PER_TOKEN_HOUR">) => ({
+  visitor: { batch: MAX_BATCH, per_hour: Number(env.MAX_JOBS_PER_IP_HOUR) },
+  organiser: { batch: MAX_BATCH_ORGANISER, per_hour: Number(env.MAX_JOBS_PER_TOKEN_HOUR || 40) },
+});
+const MAX_BATCH_ORGANISER = 40;
 
 async function createBatch(req: Request, env: Env, origin: string) {
   let body: any;
@@ -167,13 +179,15 @@ async function createBatch(req: Request, env: Env, origin: string) {
     .map((x: unknown) => String(x ?? "").trim()).filter(Boolean);
   const uniq = [...new Set(list.map((u) => u.replace(/\/$/, "").replace(/\.git$/, "")))];
   if (!uniq.length) return json({ error: "Paste at least one public GitHub repository URL, one per line." }, 400);
-  if (uniq.length > MAX_BATCH) return json({ error: `At most ${MAX_BATCH} repositories per batch (you pasted ${uniq.length}).` }, 400);
+  // An organiser token gets its own, higher budget (enforced in the Durable Object like a visitor's), never the 4-active cap.
+  const tok = await tokenKey(env, req);
+  const lim = LIMITS(env)[tok ? "organiser" : "visitor"];
+  if (uniq.length > lim.batch) return json({ error: `At most ${lim.batch} repositories per batch (you pasted ${uniq.length}).` }, 400);
   if (!env.GITHUB_TOKEN) return json({ error: "Server is not configured (GitHub token missing)." }, 503);
-  const ip_hash = await ipHash(env, req);
+  const ip_hash = tok ?? await ipHash(env, req);
   const s = store(env);
-  const admin = await isAdmin(env, req); // admin skips only the per-IP limit, never the 4-active cap
   // Quota first: a refused batch makes zero GitHub API calls.
-  const a = await admit(uniq, (n) => s.reserve(ip_hash, n, Number(env.MAX_JOBS_PER_IP_HOUR), admin) as any, checkRepoCached(env));
+  const a = await admit(uniq, (n) => s.reserve(ip_hash, n, lim.per_hour) as any, checkRepoCached(env));
   if (!a.ok) return json({ error: RATE_MSG(a.left) + " A batch counts as one run per repository." }, 429, { "retry-after": "600" });
   const checks = a.results;
   const good = checks.filter((c): c is Extract<RepoCheck, { ok: true }> => c.ok);
@@ -405,6 +419,12 @@ async function final(req: Request, env: Env, id: string, ctx: ExecutionContext) 
 }
 
 // ---------- health ----------
+/** GET /api/throughput: runs per hour measured from real run times, plus the batch limits. */
+async function throughput(env: Env) {
+  const m = measuredThroughput(await store(env).durations(), Number(env.MAX_ACTIVE_JOBS), Number(env.MAX_DISPATCH_PER_HOUR || 60));
+  return json({ ...m, parallel: Number(env.MAX_ACTIVE_JOBS), dispatch_cap_per_hour: Number(env.MAX_DISPATCH_PER_HOUR || 60), limits: LIMITS(env) });
+}
+
 async function health(env: Env) {
   const checks: Record<string, unknown> = {};
   try { await env.RUNS.get("health:probe"); checks.kv = "ok"; } catch (e) { checks.kv = `error: ${String(e)}`; }
@@ -436,6 +456,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
       if (p === "/api/health" && req.method === "GET") return health(env);
       if (p === "/api/jobs" && req.method === "POST") return createJob(req, env, url.origin, ctx);
       if (p === "/api/batches" && req.method === "POST") return createBatch(req, env, url.origin);
+      if (p === "/api/throughput" && req.method === "GET") return throughput(env);
       if (p === "/api/gallery" && req.method === "GET") return getGallery(env, url);
       if (p === "/api/admin/gallery" && req.method === "POST") return buildGallery(req, env);
       let m = /^\/api\/jobs\/([a-z0-9-]{4,40})$/.exec(p);
