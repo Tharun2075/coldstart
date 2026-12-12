@@ -275,7 +275,7 @@ ColdStart executes arbitrary public code, so a run is split into three jobs:
   The loopback screenshot runs as the same user with Chrome's sandbox on.
 - **publish** (trusted): reads the execute result as data, recomputes the verdict, signs the final callback.
 
-Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per step, an 8-minute execute budget (12-minute whole-run timer),
+Limits: public GitHub repos only, at most 200 MB; at most 6 steps, 120 s per step (installs 600 s), a run budget of 16 minutes for all README steps together (no result after 28 minutes: not decided),
 16 KB log tail per step; at most 4 runs at once; 12 runs per hour per visitor, 40 per organiser token (a batch counts one per
 repo); batches of at most 10 (40 with an organiser token). Isolation is a throwaway VM, not a perfect boundary: outbound network
 stays open because installs need it. Please do not submit sensitive or malicious repositories.
@@ -334,7 +334,7 @@ network, binds outside the repository and anything unknown give a grey "compose 
 container job's `container.json` is pinned by sha256 like `cs-result`. Tests: `test/p14-container.test.mjs`.
 
 Not covered: outbound network from the run stays open, because installs need it. Public repositories
-only; runs over 12 minutes are "not decided"; the Prune receipt signature is shown, not verified by us.
+only; a run cut off by the 16-minute run budget, or with no result after 28 minutes, is "not decided", never red; the Prune receipt signature is shown, not verified by us.
 
 ## Data we keep
 

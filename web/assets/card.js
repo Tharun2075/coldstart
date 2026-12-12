@@ -75,7 +75,7 @@ function verdict(p) {
   // Same commit + same README -> same plan: say when the saved plan was first made.
   if (ex && ex.plan_reused_at) add("Plan", `plan reused from ${String(ex.plan_reused_at).slice(0, 10)} (same commit, same README)`);
   if (p.machine) add("Machine", p.machine);
-  add("Time limit", RUN_BUDGET_TEXT);
+  add("Run budget", RUN_BUDGET_TEXT);
   if (ex && ex.provider === "prune") add("Prune receipt", pruneReceipt(ex));
   if (p.run_url) add("Runner log", el("a", { href: p.run_url, rel: "noopener", text: "GitHub Actions run" }));
   sec.append(dl);
