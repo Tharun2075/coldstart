@@ -167,3 +167,63 @@ export function foldCd(steps, readme, repoName, dirs = null) {
   }) : out;
   return { steps: kept, notes: [...new Set(notes)].slice(0, 3), absent: absent.slice(0, 3) };
 }
+
+// ---- P14 fix 6: a step asks for a file the repo root lacks; the repo has it in exactly one folder ----
+const UNIQUE_SKIP = /^(?:node_modules|dist|vendor|venv|__pycache__)$/i;
+const PATHISH = /^[\w.@+-]+(?:\/[\w.@+-]+)*$/;
+
+/** The file or manifest one shell line asks for, as written (relative path), or null. */
+export function requestedFile(line) {
+  const l = String(line).trim().replace(/^\$\s+/, "").replace(/^(?:sudo\s+)?/, "");
+  let m;
+  if ((m = /^(?:uv\s+)?pip3?\s+install\b.*?\s-r\s*([^\s;&|]+)/.exec(l)) || (m = /^python3?\s+-m\s+pip\s+install\b.*?\s-r\s*([^\s;&|]+)/.exec(l))) return m[1];
+  if ((m = /^(?:python3?|py)\s+(?:-u\s+)?([^\s;&|-][^\s;&|]*\.py)\b/.exec(l))) return m[1];
+  if ((m = /^streamlit\s+run\s+([^\s;&|]+\.py)\b/.exec(l))) return m[1];
+  if ((m = /^node\s+([^\s;&|-][^\s;&|]*\.[cm]?js)\b/.exec(l))) return m[1];
+  if ((m = /^go\s+run\s+([^\s;&|-][^\s;&|]*\.go)\b/.exec(l))) return m[1];
+  if (/^go\s+(?:run\s+\.|build|mod\s+(?:download|tidy))(?:\s|$)/.test(l)) return "go.mod";
+  if ((m = /^uvicorn\s+([A-Za-z_][\w.]*):\w+/.exec(l))) return `${m[1].replace(/\./g, "/")}.py`;
+  if (/^(?:npm|pnpm|yarn|bun)\s+(?:install|i|ci|run\b|start|dev)(?:\s|$)|^(?:yarn|pnpm|npm)$/.test(l)) return "package.json";
+  if (/^cargo\s+(?:run|build)\b/.test(l)) return "Cargo.toml";
+  return null;
+}
+
+/** Folders (other than the root) where `file` exists, never inside node_modules, dist, dot folders. */
+export function foldersWith(file, files) {
+  const out = [];
+  for (const f of files) {
+    if (!f.endsWith(`/${file}`)) continue;
+    const dir = f.slice(0, f.length - file.length - 1);
+    if (dir.split("/").some((d) => d.startsWith(".") || UNIQUE_SKIP.test(d))) continue;
+    out.push(dir);
+  }
+  return out;
+}
+
+/** A step left at the root that asks for a file the root lacks runs in the ONE folder that has that file
+ *  (never when two folders have it), and later root steps follow it there unless the root has their file
+ *  and that folder does not. Returns {steps, notes}. */
+export function uniqueFileCd(steps, files) {
+  if (!files || !files.size) return { steps, notes: [] };
+  const at = (dir, f) => files.has(dir === "." ? f : `${dir}/${f}`);
+  const notes = [];
+  let carry = null;
+  const out = steps.map((s) => {
+    if (s.kind === "materialize" || s.setup || s.inferred || (s.cwd && s.cwd !== ".")) { if (s.cwd && s.cwd !== "." && !s.setup && s.kind !== "materialize") carry = null; return s; }
+    const lines = String(s.command ?? "").split("\n").map((x) => x.trim()).filter(Boolean);
+    if (lines.some((x) => /^cd\b|\bcd\s/.test(x))) { carry = null; return s; } // the step moves itself: leave it alone
+    const req = lines.map(requestedFile).filter(Boolean).filter((f) => PATHISH.test(f) && !f.split("/").includes(".."));
+    if (carry) {
+      if (req.some((f) => at(".", f) && !at(carry, f))) { carry = null; return s; }
+      return { ...s, cwd: carry };
+    }
+    const first = req[0];
+    if (!first || at(".", first)) return s;
+    const homes = foldersWith(first, files);
+    if (homes.length !== 1) return s; // absent or ambiguous: the step runs as written and fails honestly
+    carry = homes[0];
+    notes.push(`README runs '${lines.find((x) => requestedFile(x) === first).slice(0, 60)}' at root; ${first} is in ${carry}/, we ran it there`);
+    return { ...s, cwd: carry };
+  });
+  return { steps: out, notes: notes.slice(0, 2) };
+}

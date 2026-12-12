@@ -13,9 +13,9 @@ import { fileMeta, materializeStep } from "./materialize.mjs";
 import { repoFacts } from "./brief.mjs";
 import { ENV_EXAMPLES, detectServices, secretsNeeded, serviceEnv, serviceNote } from "./services.mjs";
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
-import { COMMAND_LINE, foldCd, hasCommandLines } from "./cdfold.mjs";
+import { COMMAND_LINE, foldCd, hasCommandLines, uniqueFileCd } from "./cdfold.mjs";
 import { detectStandard, inferredNote } from "./infer.mjs";
-import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin } from "./adapt.mjs";
+import { batToShell, implicitInstall, inlineProseCommands, missingServerStep, pythonPin, requiresPythonOf } from "./adapt.mjs";
 
 const out = process.argv[2] || "plan.json";
 const REPO_URL = process.env.REPO_URL || "";
@@ -387,7 +387,8 @@ async function main() {
     }
     // P10: README `cd <dir>` lines (and "in the X folder") become the working folder of the steps after them.
     const dirs = await repoDirs(m[1], m[2], plan.sha);
-    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; plan.absent_cd = fc.absent; }
+    if (dirs) { const fc = foldCd(plan.steps, readme, m[2], dirs); plan.steps = validateSteps(fc.steps).steps; plan.cd_notes = fc.notes; plan.absent_cd = fc.absent;
+      const uf = uniqueFileCd(plan.steps, dirs.files); plan.steps = uf.steps; plan.cd_notes = [...uf.notes, ...plan.cd_notes]; }
     // P6 runner rules (runner/library.mjs): README clone-target folder, library example in a fresh project.
     const ct = applyCloneTarget(plan.steps, readme, m[1], m[2]);
     const manifests = {};
@@ -414,8 +415,6 @@ async function main() {
       return fr.ok ? (await fr.text()).slice(0, 50000) : null;
     };
     const adaptNotes = [];
-    const ii = implicitInstall(plan.steps, dirs?.files);
-    plan.steps = ii.steps; adaptNotes.push(...ii.notes);
     const ms = plan.shield_block ? null : missingServerStep(plan.steps, readme, (c) => SERVER_RE.test(c), plan.secrets_needed, (c) => guessPort(readme, c));
     if (ms) {
       const v = validateSteps([ms.step]).steps;
@@ -438,8 +437,13 @@ async function main() {
         : { title: c, command: c, cwd: "." })).steps;
       if (v.length) { plan.steps = v; adaptNotes.unshift("read commands written inline in the README's text"); }
     }
+    // P14 fix 1: last of the step insertions, so the install lands right before the run line, after every cd,
+    // clone-in-place or added server step, in the folder the shell is really in there.
+    const ii = implicitInstall(plan.steps, dirs?.files);
+    plan.steps = ii.steps; adaptNotes.push(...ii.notes);
     const pin = pythonPin({ pythonVersion: dirs?.files?.has(".python-version") ? await raw(".python-version") : null,
-      runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme });
+      runtime: dirs?.files?.has("runtime.txt") ? await raw("runtime.txt") : null, readme,
+      requiresPython: dirs?.files?.has("pyproject.toml") ? requiresPythonOf(await raw("pyproject.toml")) : null });
     if (pin) plan.python_pin = pin;
     // P12: the README gives no run steps: try the standard way from the project's own files (runner/infer.mjs).
     // These steps are never README steps: the card says so, and a failure never blames the README.
@@ -449,7 +453,7 @@ async function main() {
         return fr.ok ? (await fr.text()).slice(0, 50000) : null;
       } });
       if (std) {
-        plan.inferred = { from: std.from, note: inferredNote(std.from), ...(std.reason ? { reason: std.reason } : {}) };
+        plan.inferred = { from: std.from, note: std.note ? `README gives no run steps; ${std.note}` : inferredNote(std.from), ...(std.reason ? { reason: std.reason } : {}) };
         plan.steps = validateSteps(std.steps).steps.map((s) => ({ ...s, inferred: true }));
         log(`inferred plan from ${std.from}: ${plan.steps.length} steps${std.reason ? ` (${std.reason})` : ""}`);
       }

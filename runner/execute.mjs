@@ -7,7 +7,7 @@ import { writeFileSync } from "node:fs";
 import { LOG_TAIL, log, progress, readJson, tail } from "./lib.mjs";
 import { checkContent } from "./materialize.mjs";
 import { APP_DIR } from "./library.mjs";
-import { adaptCommand, retryFor } from "./adapt.mjs";
+import { PY_BUILD_FAIL, adaptCommand, noPythonLine, parseProbe, pyProbeCmd, pyRequirementsOf, retryFor } from "./adapt.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
 const plan = readJson(planPath, {});
@@ -51,6 +51,8 @@ export function carriedVenv(out) {
  *  Each job starts inside its own venv that still sees the system packages; a README venv replaces it. */
 export const DEFAULT_VENV = `${HOME}/.cs-venv`;
 export const uvVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --seed --python ${v} --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
+/** P14 fix 2: a fresh venv on another Python for the one probe retry; pip only, never setuptools seeding. */
+export const freshVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --python ${v} ${DEFAULT_VENV} && uv pip install --python ${DEFAULT_VENV}/bin/python pip && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export const DEFAULT_VENV_CMD = `python3 -m venv --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export function envWithVenv(env, venv) {
   if (!venv) return env;
@@ -64,6 +66,17 @@ export function guardCd(cmd) {
   const lines = String(cmd).split("\n");
   if (lines.length < 2) return String(cmd);
   return lines.map((l) => (/^\s*cd\s+[^;&|<>`$()]+?\s*$/.test(l) ? `${l} || exit $?` : l)).join("\n");
+}
+
+/** P14 fix 1: npm writes the ERESOLVE detail to its own debug log (~/.npm/_logs), not always to the step output.
+ *  Reads only logs written during this step (`minutes` back), a few matching lines, each cut short. */
+export function npmLogCmd(minutes) {
+  const m = Math.max(1, Math.min(120, Math.ceil(Number(minutes) || 1)));
+  return `find "$HOME/.npm/_logs" -maxdepth 1 -name '*-debug-0.log' -mmin -${m} 2>/dev/null | xargs -r ls -t 2>/dev/null | head -n 1 | xargs -r tail -c 200000 | grep -i -m 3 eresolve | cut -c1-300`;
+}
+/** The "packageManager" field of a package.json text ("pnpm@8.15.4+sha512..."), or null. */
+export function packageManagerOf(text) {
+  try { const pm = JSON.parse(String(text ?? ""))?.packageManager; return typeof pm === "string" ? pm.slice(0, 200) : null; } catch { return null; }
 }
 
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
@@ -278,7 +291,9 @@ async function main() {
   result.adaptations = [];
   const note = (n) => { if (n && !result.adaptations.includes(n)) result.adaptations.push(n); };
   const pin = /^3\.(?:8|9|10|11)$/.test(plan.python_pin?.version ?? "") ? plan.python_pin : null;
+  let pyProbed = false; // P14 fix 2: the repo's own Python pin wins; the wheel probe runs at most once
   if (pin) {
+    pyProbed = true;
     const pv = runAs(uvVenvCmd(pin.version), WS, 180000);
     if ((await pv.done).code === 0) { venv = DEFAULT_VENV; note(`used Python ${pin.version} from ${pin.from}`); }
   }
@@ -384,11 +399,40 @@ async function main() {
       killAll();
       let out = run.output();
       // P13: one retry for a known runner mismatch (npm peer conflict, pnpm 10 build block, Python 3.12 without distutils).
-      const re = r.code !== 0 && !r.timedOut ? retryFor(adapted(s), stripMark(out)) : null;
+      let re = r.code !== 0 && !r.timedOut ? retryFor(adapted(s), stripMark(out)) : null;
+      // P14 fix 1: no rule matched the step output: look at npm's debug log and the pinned package manager too.
+      if (r.code !== 0 && !r.timedOut && !re) {
+        const cmd = adapted(s), text = stripMark(out), ctx = {};
+        if (/\bnpm\s+(?:install|i|ci)\b/.test(cmd)) {
+          const nl = runAs(npmLogCmd((Date.now() - t0) / 60000 + 1), WS, 15000);
+          await nl.done;
+          ctx.npmLog = stripMark(nl.output()).trim().slice(0, 1200);
+        }
+        if (/(^|[\s;&|(])pnpm\s/.test(cmd) && /corepack/i.test(text)) {
+          const pj = runAs("head -c 100000 package.json", carriedCwd(out, cwd), 10000);
+          await pj.done;
+          ctx.packageManager = packageManagerOf(stripMark(pj.output()));
+        }
+        if (ctx.npmLog || ctx.packageManager) re = retryFor(cmd, text, ctx);
+      }
+      // P14 fix 2: pinned packages without a build for our Python 3.12: probe 3.12 -> 3.9 with prebuilt wheels only,
+      // retry ONCE in a fresh venv on the newest that resolves, pins unchanged; none resolves -> grey, package named.
+      let pyNone = null;
+      if (r.code !== 0 && !r.timedOut && !re && !pyProbed && PY_BUILD_FAIL.test(stripMark(out)) && pyRequirementsOf(adapted(s))) {
+        pyProbed = true;
+        const pr = runAs(pyProbeCmd(pyRequirementsOf(adapted(s))), carriedCwd(out, cwd), 150000);
+        await pr.done;
+        const got = parseProbe(stripMark(pr.output()));
+        log(`  python probe: ${got ? (got.version ?? "none") : "could not run"}`);
+        if (got?.version && got.version !== "3.12")
+          re = { command: adapted(s), venvPython: got.version, fresh: true,
+            note: `${got.pkg ? `${got.pkg} has` : "the pinned packages have"} no build for Python 3.12; we used ${got.version} (uv), pins unchanged` };
+        else if (got?.none) pyNone = noPythonLine(got.pkg);
+      }
       const left = limit - (Date.now() - t0);
       if (re && left > 30000) {
         let ok = true;
-        if (re.venvPython) ok = (await runAs(uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
+        if (re.venvPython) ok = (await runAs(re.fresh ? freshVenvCmd(re.venvPython) : uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
         if (ok) {
           log(`  retry: ${re.note}`);
           const again = runAs(guardCd(re.command), cwd, left, { venv: re.venvPython ? DEFAULT_VENV : venv });
@@ -398,6 +442,7 @@ async function main() {
           note(re.note);
         }
       }
+      if (pyNone) { out = `${out}\n${pyNone}\n`; note(pyNone.replace(/^\[coldstart\] /, "")); }
       s.duration_ms = Date.now() - t0;
       s.exit_code = r.timedOut ? null : r.code;
       s.status = r.timedOut ? "timed_out" : r.code === 0 ? "passed" : "failed";

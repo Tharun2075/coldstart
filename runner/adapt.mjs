@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 // P13: fixed rules (no model) that adapt a README's commands to the runner, and say so on the card.
 // Every rule returns notes in plain words; the card lists them as "what ColdStart changed".
 
@@ -26,11 +27,25 @@ export function adaptCommand(cmd) {
   return { command: notes.length ? command : String(cmd ?? ""), notes };
 }
 
-/** A failed command and its log -> one retry {command, note} or {venvPython, note}, or null. */
-export function retryFor(cmd, logText) {
-  const c = String(cmd ?? ""), l = String(logText ?? "");
-  if (/\bERESOLVE\b/.test(l) && /\bnpm\s+(?:install|i|ci)\b/.test(c) && !/--legacy-peer-deps/.test(c))
-    return { command: c.replace(/\bnpm\s+(?:install|i|ci)\b/g, "$& --legacy-peer-deps"), note: "added --legacy-peer-deps after peer conflict" };
+/** Exact pnpm version a package.json "packageManager" field pins ("pnpm@8.15.4+sha512..." -> "8.15.4"), else null. */
+export function pinnedPnpm(packageManager) {
+  const m = /^pnpm@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?:\+\S*)?$/.exec(String(packageManager ?? "").trim());
+  return m ? m[1] : null;
+}
+
+/** corepack itself failed while fetching or verifying the pinned pnpm (not pnpm's own install error). */
+const COREPACK_CRASH = /corepack[^\n]*(?:Internal Error|Error:|TypeError|crash)|Cannot find matching keyid|Error when performing the request to [^\n]*pnpm|(?:Internal Error|Usage Error)[^\n]*pnpm@/i;
+
+/** A failed command and its log -> one retry {command, note} or {venvPython, note}, or null.
+ *  `ctx.npmLog`: matching lines from npm's own debug log (~/.npm/_logs), which can hold ERESOLVE when the step
+ *  output does not; `ctx.packageManager`: the package.json "packageManager" field of the folder the step ran in. */
+export function retryFor(cmd, logText, ctx = {}) {
+  const c = String(cmd ?? ""), l = `${logText ?? ""}\n${ctx.npmLog ?? ""}`;
+  if (/\beresolve\b/i.test(l) && /\bnpm\s+(?:install|i|ci)\b/.test(c) && !/--legacy-peer-deps/.test(c))
+    return { command: c.replace(/\bnpm\s+(?:install|i|ci)\b/g, "$& --legacy-peer-deps"), note: "added --legacy-peer-deps after a peer-dependency conflict (npm then accepts the conflicting versions)" };
+  const pin = pinnedPnpm(ctx.packageManager);
+  if (pin && COREPACK_CRASH.test(l) && /(^|[\s;&|(])pnpm\s/.test(c) && !/npx\s+-y\s+pnpm@/.test(c))
+    return { command: c.replace(/(^|[\s;&|(])pnpm(?=\s)/g, `$1npx -y pnpm@${pin}`), note: `corepack failed; used pnpm ${pin}, the version the repo pins` };
   if (/ERR_PNPM_IGNORED_BUILDS/.test(l) && /(^|[\s;&|])pnpm\s/.test(c) && !/pnpm@9/.test(c))
     return { command: c.replace(/(^|[\s;&|])pnpm(?=\s)/g, "$1npx -y pnpm@9"), note: "used pnpm 9 after pnpm 10 blocked build scripts" };
   if (/No module named '?distutils'?/.test(l))
@@ -40,31 +55,144 @@ export function retryFor(cmd, logText) {
 
 /** Python version the repo asks for: .python-version, runtime.txt, or a README "Python 3.x" without "+".
  *  Only 3.8-3.11 count (3.12 is the runner's own). */
-export function pythonPin({ pythonVersion, runtime, readme } = {}) {
+export function pythonPin({ pythonVersion, runtime, readme, requiresPython } = {}) {
   const pick = (v, from) => {
     const m = /^3\.(\d+)/.exec(String(v ?? "").trim());
     return m && +m[1] >= 8 && +m[1] <= 11 ? { version: `3.${m[1]}`, from } : null;
   };
   return pick(pythonVersion, ".python-version")
     ?? pick(/python-(3\.\d+)/.exec(String(runtime ?? ""))?.[1], "runtime.txt")
+    ?? pick(requiresPythonPick(requiresPython), "pyproject requires-python")
     ?? pick(/\bpython\s*(?:version\s*)?(3\.\d+)(?![\d.+])(?!\s*(?:\+|or\s+(?:higher|later|above|newer)))/i.exec(String(readme ?? ""))?.[1], "README");
 }
+
+/** The `requires-python` value from a pyproject.toml text ([project] table or Poetry's `python = "..."`), or null. */
+export function requiresPythonOf(pyproject) {
+  const t = String(pyproject ?? "");
+  return /^\s*requires-python\s*=\s*["']([^"'\n]{1,80})["']/m.exec(t)?.[1]
+    ?? /\[tool\.poetry\.dependencies\][^[]*?^\s*python\s*=\s*["']([^"'\n]{1,80})["']/ms.exec(t)?.[1] ?? null;
+}
+/** Newest of 3.12..3.8 that a requires-python spec allows, only when it rules out 3.12 (our default); else null. */
+export function requiresPythonPick(spec) {
+  if (!spec) return null;
+  const parts = String(spec).split(",").map((x) => x.trim()).filter(Boolean);
+  const cmp = (a, b) => (a[0] - b[0]) || (a[1] - b[1]);
+  const ok = (minor) => parts.every((p) => {
+    const m = /^(>=|<=|==|!=|~=|>|<|\^|~)?\s*(\d+)(?:\.(\d+|\*))?(?:\.[\d*]+)?$/.exec(p);
+    if (!m) return true; // unknown form: no opinion
+    const v = [3, minor], w = [+m[2], m[3] === undefined || m[3] === "*" ? null : +m[3]];
+    const c = cmp(v, [w[0], w[1] ?? 0]);
+    switch (m[1] ?? "==") {
+      case ">=": return c >= 0;
+      case ">": return w[1] === null ? v[0] > w[0] : c > 0;
+      case "<=": return c <= 0;
+      case "<": return c < 0;
+      case "!=": return w[1] === null ? v[0] !== w[0] : c !== 0;
+      case "~=": return c >= 0 && v[0] === w[0];
+      case "~": return w[1] === null ? v[0] === w[0] : c === 0;
+      case "^": return c >= 0 && v[0] === w[0];
+      default: return w[1] === null ? v[0] === w[0] : c === 0;
+    }
+  });
+  if (ok(12)) return null;
+  for (const minor of [11, 10, 9, 8]) if (ok(minor)) return `3.${minor}`;
+  return null;
+}
+
+/** P14 fix 2: a pip install failed because a pinned package has no ready-made build (wheel) for our Python. */
+export const PY_BUILD_FAIL = /Failed (?:to )?build(?:ing)? wheel|Could not build wheels|metadata-generation-failed|subprocess-exited-with-error|failed-wheel-build|Getting requirements to build wheel did not run successfully|No matching distribution found for|Cannot import 'setuptools\.build_meta'/i;
+/** Requirements the failed pip command installed: `-r <file>` or `pip install .` (pyproject), else null. */
+export function pyRequirementsOf(cmd) {
+  const c = String(cmd ?? "");
+  if (!/\bpip3?\s+install\b|\bpython3?\s+-m\s+pip\s+install\b/.test(c)) return null;
+  const r = /(?:^|\s)(?:-r|--requirement)[\s=]+([\w./-]+)/.exec(c);
+  if (r) return r[1].includes("..") ? null : r[1];
+  return /\binstall\s+(?:-e\s+|--editable\s+)?\.(?:\s|$|\[)/.test(c) ? "pyproject.toml" : null;
+}
+export const PY_PROBE_VERSIONS = ["3.12", "3.11", "3.10", "3.9"];
+const PROBE_MARK = "__CS_PY__=";
+/** Shell probe: newest Python (3.12 down to 3.9) whose prebuilt wheels satisfy the unchanged pins. */
+export function pyProbeCmd(req) {
+  const f = JSON.stringify(String(req));
+  return `[ -f ${f} ] || { echo ${PROBE_MARK}missing; exit 0; }; for v in ${PY_PROBE_VERSIONS.join(" ")}; do `
+    + `e=$(uv pip compile ${f} --python-version "$v" --only-binary :all: --quiet --no-header -o /dev/null 2>&1) && { echo ${PROBE_MARK}$v; exit 0; }; `
+    + `[ "$v" = 3.12 ] && echo "${PROBE_MARK}err=$(printf '%s' "$e" | tr '\n' ' ' | cut -c1-400)"; done; echo ${PROBE_MARK}none`;
+}
+/** Package named in uv's "no solution" text, or null. */
+export function pyBlocker(text) {
+  for (const m of String(text ?? "").matchAll(/(?:no versions? of|there is no version of|Because(?: only)?|only)\s+([A-Za-z0-9][\w.-]*(?:[<>=!~]=?[\w.*]+)?)/gi))
+    if (!/^(?:the|your|you|requirements?|all|of|only|we|there|no|python)$/i.test(m[1])) return m[1];
+  return null;
+}
+/** Probe output -> {version, pkg} (a version resolves), {none: true, pkg} (none does), or null (probe could not run). */
+export function parseProbe(out) {
+  const marks = String(out ?? "").split("\n").filter((l) => l.startsWith(PROBE_MARK)).map((l) => l.slice(PROBE_MARK.length).trim());
+  const pkg = pyBlocker(marks.find((m) => m.startsWith("err="))?.slice(4));
+  const last = marks.filter((m) => !m.startsWith("err=")).pop();
+  if (last && PY_PROBE_VERSIONS.includes(last)) return { version: last, pkg };
+  if (last === "none") return { none: true, pkg };
+  return null;
+}
+/** The grey line the card shows when no Python 3.12..3.9 has builds for the pins (blame reads it). */
+export const noPythonLine = (pkg) => `[coldstart] no Python from 3.12 down to 3.9 has ready-made builds for ${pkg || "a pinned package"}; pins unchanged, we stopped`;
 
 const NODE_RUN = /^(?:npm\s+(?:run\s+)?(?:dev|start|serve|preview)|npm\s+run\s+\S+|(?:yarn|pnpm|bun)\s+(?:run\s+)?(?:dev|start|serve|preview)|npx\s+(?:next|vite|react-scripts)\b)/;
 const NODE_INSTALL = /\b(?:npm\s+(?:install|i|ci)|yarn(?:\s+install)?\s*(?:$|&&|;)|pnpm\s+(?:install|i)|bun\s+(?:install|i))\b/;
 
-/** The README only runs the app (`npm run dev`) and never installs: install with the folder's lockfile first. */
+const NORM_DIR = (base, t) => {
+  const out = base === "." ? [] : base.split("/");
+  for (const seg of t.replace(/\/+$/, "").split("/")) {
+    if (!seg || seg === ".") continue;
+    if (seg === "..") { if (!out.length) return null; out.pop(); } else out.push(seg);
+  }
+  return out.join("/") || ".";
+};
+/** Repo folder a shell is in after these command lines, from `start`; null once a cd goes anywhere unknown. */
+export function dirAfter(start, lines) {
+  let d = start;
+  for (const raw of lines) for (const part of String(raw).split(/\s*(?:&&|;)\s*/)) {
+    const m = /^\s*cd\s+(\S+)\s*$/.exec(part);
+    if (!m) continue;
+    const t = m[1].replace(/^["']|["']$/g, "");
+    if (d === null || t.startsWith("/") || t.startsWith("~") || /[$`*?()]/.test(t)) return null;
+    d = NORM_DIR(d, t);
+  }
+  return d;
+}
+
+/** The README only runs the app (`npm run dev`) and never installs: install with the folder's lockfile first.
+ *  Call it after every other step insertion (missing server step, prose commands) so the run step it guards
+ *  is the final one. The folder is where the shell really is at the run line: the step's cwd, or the cwd carried
+ *  from earlier `cd` steps (the runner keeps it like one terminal), plus any `cd` lines before the run line in its
+ *  own step (then the install runs in a subshell so the carried folder is unchanged). */
 export function implicitInstall(steps, files) {
   if (!files) return { steps, notes: [] };
-  const i = steps.findIndex((s) => NODE_RUN.test(String(s.command ?? "").trim()));
+  const lineOf = (s) => String(s.command ?? "").split("\n").findIndex((l) => NODE_RUN.test(l.trim()));
+  const i = steps.findIndex((s) => s.kind !== "materialize" && lineOf(s) >= 0);
   if (i < 0) return { steps, notes: [] };
-  const cwd = steps[i].cwd ?? ".";
-  const at = (f) => files.has(cwd === "." ? f : `${cwd}/${f}`);
-  if (!at("package.json") || steps.slice(0, i).some((s) => NODE_INSTALL.test(String(s.command ?? "")))) return { steps, notes: [] };
+  if (steps.slice(0, i).some((s) => NODE_INSTALL.test(String(s.command ?? "")))) return { steps, notes: [] };
+  const lines = String(steps[i].command ?? "").split("\n");
+  const k = lineOf(steps[i]);
+  if (lines.slice(0, k).some((l) => NODE_INSTALL.test(l))) return { steps, notes: [] };
+  // Carried folder before step i: start at the root, each step with an explicit cwd resets it.
+  let carried = ".";
+  for (const s of steps.slice(0, i)) {
+    if (s.kind === "materialize") continue;
+    carried = dirAfter(s.cwd && s.cwd !== "." ? s.cwd : carried, String(s.command ?? "").split("\n"));
+    if (carried === null) return { steps, notes: [] };
+  }
+  const base = steps[i].cwd && steps[i].cwd !== "." ? steps[i].cwd : carried;
+  const dir = dirAfter(base, lines.slice(0, k));
+  if (dir === null) return { steps, notes: [] };
+  const at = (f) => files.has(dir === "." ? f : `${dir}/${f}`);
+  if (!at("package.json")) return { steps, notes: [] };
   const cmd = at("pnpm-lock.yaml") ? "pnpm install" : at("yarn.lock") ? "yarn install" : at("bun.lockb") || at("bun.lock") ? "bun install"
     : at("package-lock.json") ? "npm ci" : "npm install";
-  return { steps: [...steps.slice(0, i), setupStep("install dependencies", cmd, cwd), ...steps.slice(i)],
-    notes: [`we installed dependencies first ('${cmd}'; the README shows only the run command)`] };
+  // Same start folder as the run step; a subshell reaches the run line's folder so the carried folder stays put.
+  const rel = dir === base ? "" : posix.relative(base === "." ? "" : base, dir === "." ? "" : dir) || ".";
+  const step = setupStep("install dependencies", rel ? `(cd ${/^[\w./-]+$/.test(rel) ? rel : JSON.stringify(rel)} && ${cmd})` : cmd, steps[i].cwd ?? ".");
+  return { steps: [...steps.slice(0, i), step, ...steps.slice(i)],
+    notes: [`we installed dependencies first ('${cmd}'${dir !== "." ? ` in ${dir}` : ""}; the README shows only the run command)`] };
 }
 
 const PUBLIC = /^(?:NEXT_PUBLIC_|VITE_|REACT_APP_|EXPO_PUBLIC_)[A-Z0-9_]+$/;
