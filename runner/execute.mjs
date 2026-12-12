@@ -24,6 +24,12 @@ const SAFE_ENV = [
   "TERM=dumb", "NPM_CONFIG_PREFIX=" + HOME + "/.npm-global", "COREPACK_ENABLE_DOWNLOAD_PROMPT=0",
   "npm_config_update_notifier=false", "NO_UPDATE_NOTIFIER=1",
 ];
+/** P9: connection variables for the throwaway database containers the workflow started (runner/services.mjs);
+ *  never a name the runner itself sets (PATH, HOME, ...). */
+export const serviceEnvOf = (p) => (Array.isArray(p?.service_env) ? p.service_env : []).filter((e) => typeof e === "string"
+  && /^[A-Za-z_][A-Za-z0-9_]{0,63}=[^\0\n]{0,300}$/.test(e) && !SAFE_ENV.some((x) => x.split("=")[0] === e.split("=")[0])
+  && !/^(CS_|LD_|BASH_|VIRTUAL_ENV=|SUDO_)/.test(e)).slice(0, 40);
+const SERVICE_ENV = serviceEnvOf(plan);
 const CWD_MARK = "__CS_CWD__=";
 /** Last working directory a step reported (so `cd X` carries over like a terminal); only inside our areas. */
 export function carriedCwd(out, fallback) {
@@ -56,7 +62,7 @@ export function guardCd(cmd) {
 
 /** Run a shell command as `coldstart` with a cleared environment; returns {code, out, timedOut}. */
 function runAs(cmd, cwd, timeoutMs, { background = false, venv = null } = {}) {
-  const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...envWithVenv(SAFE_ENV, venv),
+  const child = spawn("/usr/bin/sudo", ["-n", "-u", "coldstart", "-H", "/usr/bin/env", "-i", ...envWithVenv([...SAFE_ENV, ...SERVICE_ENV], venv),
     `CS_CWD=${cwd}`, `CS_CMD=${cmd}`, "/bin/bash", "-c",
     `cd "$CS_CWD" && eval "$CS_CMD"; __cs_rc=$?; printf '\\n${CWD_MARK}%s\\n${VENV_MARK}%s\\n' "$PWD" "\${VIRTUAL_ENV:-}"; exit $__cs_rc`],
     { stdio: ["ignore", "pipe", "pipe"] });

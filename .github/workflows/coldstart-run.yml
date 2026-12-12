@@ -44,6 +44,7 @@ jobs:
       id-token: write
     outputs:
       step_count: ${{ steps.plan.outputs.step_count }}
+      services: ${{ steps.plan.outputs.services }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,6 +77,30 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    # P9: throwaway databases the README or .env.example names (runner/services.mjs); an empty image starts nothing.
+    services:
+      postgres:
+        image: ${{ contains(needs.extract.outputs.services, 'postgres') && 'postgres:16' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-timeout 3s --health-retries 20
+      mongo:
+        image: ${{ contains(needs.extract.outputs.services, 'mongo') && 'mongo:7' || '' }}
+        ports: ["27017:27017"]
+        options: --health-cmd "mongosh --quiet --eval 'db.runCommand({ping:1})'" --health-interval 3s --health-timeout 5s --health-retries 20
+      mysql:
+        image: ${{ contains(needs.extract.outputs.services, 'mysql') && 'mysql:8' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: app
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -pmysql" --health-interval 3s --health-timeout 3s --health-retries 30
+      redis:
+        image: ${{ contains(needs.extract.outputs.services, 'redis') && 'redis:7' || '' }}
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 3s --health-timeout 3s --health-retries 20
     steps:
       - uses: actions/checkout@v4
         with:

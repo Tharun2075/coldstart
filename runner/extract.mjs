@@ -9,6 +9,7 @@ import { prerequisitesText, createHints, readmeEvidence } from "./blame.mjs";
 import { JOB_ID, LICENSE_RE, log, parseWindow, progress, validateSteps, windowBadge } from "./lib.mjs";
 import { coveragePass, freshDirProblem, pruneHeaders } from "./coverage.mjs";
 import { fileMeta, materializeStep } from "./materialize.mjs";
+import { ENV_EXAMPLES, detectServices, serviceEnv, serviceNote } from "./services.mjs";
 import { applyCloneTarget, applyLibrarySetup, readmeInstall, readmeProbe } from "./library.mjs";
 
 const out = process.argv[2] || "plan.json";
@@ -335,12 +336,20 @@ async function main() {
       const mr = await fetch(`${GH}/repos/${m[1]}/${m[2]}/contents/${f}?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
       if (mr.ok) manifests[k] = (await mr.text()).slice(0, 20000);
     }
+    // P9: a database the README or .env example names runs as a throwaway service container in the execute job.
+    let envText = "";
+    for (const f of ENV_EXAMPLES) {
+      const er = await fetch(`${GH}/repos/${m[1]}/${m[2]}/contents/${f}?ref=${plan.sha}`, { headers: ghHeaders("application/vnd.github.raw+json") });
+      if (er.ok) envText += `${(await er.text()).slice(0, 20000)}\n`;
+    }
+    plan.services = detectServices(readme, envText);
+    plan.service_env = serviceEnv(plan.services, envText);
     const lib = applyLibrarySetup(ct.steps, manifests);
     const pr = readmeProbe(lib.steps, readme);
     const ri = readmeInstall(pr.steps, readme);
     plan.steps = ri.steps;
     plan.rejected.push(...ct.notes); // shown with the other skipped README commands
-    plan.runner_notes = [...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].slice(0, 6);
+    plan.runner_notes = [serviceNote(plan.services, readme), ...ct.notes, ...lib.notes, ...pr.notes, ...ri.notes].filter(Boolean).slice(0, 6);
     plan.coverage = await coverageFor(process.env, plan.extraction.provider, `${m[1]}/${m[2]}`, readme, plan.steps.filter((s) => !s.setup));
     log(`coverage: ${plan.coverage.verdict} ${plan.coverage.reasons.join(" | ").slice(0, 300)}`);
     plan.checks.quickstart = plan.steps.length > 0;
@@ -356,7 +365,7 @@ async function main() {
   writeFileSync(out, JSON.stringify(plan, null, 2));
   log(`steps: ${plan.steps.length} via ${plan.extraction.provider} ${plan.extraction.model ?? ""}`);
   for (const s of plan.steps) log(`  [${s.kind}] ${s.command}`);
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `step_count=${plan.steps.length}\n`);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `step_count=${plan.steps.length}\nservices=${(plan.services ?? []).join(",")}\n`);
   if (plan.sha) {
     await progress(1, { event: "running", source_sha: plan.sha, commit_date: plan.commit_date, checks: plan.checks,
       extraction: { provider: plan.extraction.provider, model: plan.extraction.model,
