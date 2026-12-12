@@ -107,7 +107,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null) {
     services: Array.isArray(plan?.services) ? plan.services.filter((n) => typeof n === "string").slice(0, 6) : null,
     inferred: plan?.inferred && typeof plan.inferred.from === "string" ? { from: plan.inferred.from.slice(0, 200), note: String(plan.inferred.note ?? "").slice(0, 300),
       ...(typeof plan.inferred.reason === "string" ? { reason: plan.inferred.reason.slice(0, 200) } : {}) } : null,
-    runner_notes: Array.isArray(plan?.runner_notes) ? plan.runner_notes.filter((n) => typeof n === "string").slice(0, 6) : [],
+    runner_notes: [...new Set([...(Array.isArray(result?.adaptations) ? result.adaptations : []), ...(Array.isArray(plan?.runner_notes) ? plan.runner_notes : [])])].filter((n) => typeof n === "string").slice(0, 6),
     steps, first_failure, final_screenshot: finalShot, error, machine,
   };
   // Size budget: drop per-step screenshots first (the final one stays), then the final one.

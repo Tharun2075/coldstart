@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { LOG_TAIL, log, progress, readJson, tail } from "./lib.mjs";
 import { checkContent } from "./materialize.mjs";
 import { APP_DIR } from "./library.mjs";
+import { adaptCommand, retryFor } from "./adapt.mjs";
 
 const [planPath, resultPath] = process.argv.slice(2);
 const plan = readJson(planPath, {});
@@ -49,6 +50,7 @@ export function carriedVenv(out) {
 /** P12 (RUN1 cause "pip outside a venv"): a fresh laptop user's pip never writes into the shared Python install.
  *  Each job starts inside its own venv that still sees the system packages; a README venv replaces it. */
 export const DEFAULT_VENV = `${HOME}/.cs-venv`;
+export const uvVenvCmd = (v) => `rm -rf ${DEFAULT_VENV} && uv venv --seed --python ${v} --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export const DEFAULT_VENV_CMD = `python3 -m venv --system-site-packages ${DEFAULT_VENV} && ${DEFAULT_VENV}/bin/python -m pip --version`;
 export function envWithVenv(env, venv) {
   if (!venv) return env;
@@ -267,9 +269,18 @@ async function main() {
   let failed = false;
   let cur = WS; // carried working directory, like one terminal session
   let venv = null; // carried Python venv, same idea
-  const dv = runAs(DEFAULT_VENV_CMD, WS, 120000);
-  if ((await dv.done).code === 0) venv = DEFAULT_VENV;
+  // P13: what ColdStart changed to fit the runner (shown on the card).
+  result.adaptations = [];
+  const note = (n) => { if (n && !result.adaptations.includes(n)) result.adaptations.push(n); };
+  const pin = /^3\.(?:8|9|10|11)$/.test(plan.python_pin?.version ?? "") ? plan.python_pin : null;
+  if (pin) {
+    const pv = runAs(uvVenvCmd(pin.version), WS, 180000);
+    if ((await pv.done).code === 0) { venv = DEFAULT_VENV; note(`used Python ${pin.version} from ${pin.from}`); }
+  }
+  const dv = venv ? null : runAs(DEFAULT_VENV_CMD, WS, 120000);
+  if (dv && (await dv.done).code === 0) venv = DEFAULT_VENV;
   log("default venv:", venv || "none (python3 -m venv failed)");
+  const adapted = (s) => { const a = adaptCommand(s.command); a.notes.forEach(note); return a.command; };
   for (const s of steps) {
     if (failed) break;
     const remaining = JOB_BUDGET_MS - (Date.now() - started);
@@ -288,7 +299,7 @@ async function main() {
       s.log_tail = tail(r.out);
       if (s.status !== "passed") failed = true;
     } else if (s.kind === "server") {
-      const run = runAs(guardCd(s.command), cwd, limit, { background: true, venv });
+      const run = runAs(guardCd(adapted(s)), cwd, limit, { background: true, venv });
       let exited = null;
       run.done.then((r) => { exited = r; });
       let urls = loopbackVariants(s.ready_url);
@@ -334,7 +345,7 @@ async function main() {
       const errNote = !ready && s.http_status ? `[coldstart] server answered HTTP ${s.http_status} at ${s.ready_url_hit}\n` : "";
       s.log_tail = readyNote + errNote + tail(stripMark(run.output()));
     } else {
-      const run = runAs(guardCd(s.command), cwd, limit, { venv });
+      const run = runAs(guardCd(adapted(s)), cwd, limit, { venv });
       // P11: a command that starts an app is a server we did not know about: find its port and probe it.
       let hit = null, exited = null;
       run.done.then((r) => { exited = r; });
@@ -364,14 +375,30 @@ async function main() {
         await progress(seq++, { event: "step", index: s.index, status: s.status, exit_code: null, duration_ms: s.duration_ms, log_tail: tail(s.log_tail, 4096) });
         continue;
       }
-      const r = exited ?? await run.done;
+      let r = exited ?? await run.done;
       killAll();
+      let out = run.output();
+      // P13: one retry for a known runner mismatch (npm peer conflict, pnpm 10 build block, Python 3.12 without distutils).
+      const re = r.code !== 0 && !r.timedOut ? retryFor(adapted(s), stripMark(out)) : null;
+      const left = limit - (Date.now() - t0);
+      if (re && left > 30000) {
+        let ok = true;
+        if (re.venvPython) ok = (await runAs(uvVenvCmd(re.venvPython), WS, 180000).done).code === 0;
+        if (ok) {
+          log(`  retry: ${re.note}`);
+          const again = runAs(guardCd(re.command), cwd, left, { venv: re.venvPython ? DEFAULT_VENV : venv });
+          r = await again.done;
+          killAll();
+          out = `[coldstart] first try failed; ${re.note}\n` + again.output();
+          note(re.note);
+        }
+      }
       s.duration_ms = Date.now() - t0;
       s.exit_code = r.timedOut ? null : r.code;
       s.status = r.timedOut ? "timed_out" : r.code === 0 ? "passed" : "failed";
-      s.log_tail = tail(stripMark(run.output()));
-      cur = carriedCwd(run.output(), cur);
-      venv = carriedVenv(run.output());
+      s.log_tail = tail(stripMark(out));
+      cur = carriedCwd(out, cur);
+      venv = carriedVenv(out);
       if (cur !== WS) s.ran_in = cur.replace(HOME, "~");
       if (s.status !== "passed") failed = true;
     }
