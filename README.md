@@ -213,6 +213,18 @@ because Prune's edge firewall blocked the coverage call. Prune's own dashboard (
   JSON at `/api/cards/{id}/fueler.json` (title, repo, SHA, verdict, first failure, card URL), plus a link to
   https://fueler.io to add it to your profile. ColdStart never posts to Fueler for you.
 
+## Tried on real hackathon submissions
+
+We ran 10 past HackOdisha project repos as one batch: https://coldstart.picchess.workers.dev/b/bxc6ihqvmrdti
+
+- **Decided: 3** (all started: the README's commands brought the app up and it answered HTTP 200).
+- **README problem: 0.**
+- **Grey: 7**, each with its reason on the card:
+  - 2 blamed on our runner: a Next.js app logged "Ready" but our probe timed out, and our plan missed a README `pip install` line.
+  - 5 not verified: three need a database, MetaMask or Supabase we do not provide; one has an npm dependency clash; one README runs `npm install` where the repo has no package.json.
+
+Every grey card was read against its log by hand before this count was written. Hand-checking also exposed one runner fault, now fixed: when a multi-line step had a `cd` line that failed, the remaining lines ran in the repo root.
+
 ## Build log
 
 Every commit is public: https://github.com/Tharun2075/coldstart/commits/main. Every commit is inside the
