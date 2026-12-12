@@ -165,6 +165,20 @@ export function sanitizeCoverage(c: any): Coverage | null {
     receipt_present: c.receipt_present === true, model: str(c.model, 120), cost_usd: num(c.cost_usd) };
 }
 const repoKey = (p: any) => `${p?.repo?.owner ?? ""}/${p?.repo?.name ?? ""}`.toLowerCase();
+/** P5: a third-party repository may get a red README verdict only with full proof, all of:
+ *  1. Prune's coverage pass checked the plan against the full README and said "complete";
+ *  2. the blame rule found the needed install absent from the full README text (absent_in_full_readme);
+ *  3. 1-3 README lines with the failing command are quoted on the card;
+ *  4. the blame is "readme" (never an environment / runner fault, which the rules decide first).
+ *  Otherwise the card stays grey "not verified". Red stays rare: when in doubt, grey. */
+export function thirdPartyRedProof(p: { first_failure?: any; coverage?: any }): boolean {
+  const ff = p?.first_failure;
+  if (!ff || blameOf(ff) !== "readme") return false;
+  if (p?.coverage?.verdict !== "complete") return false;
+  if (ff.absent_in_full_readme !== true) return false;
+  const quoted = Array.isArray(ff.evidence) ? ff.evidence.filter((l: any) => typeof l?.text === "string" && l.text.trim()) : [];
+  return quoted.length >= 1 && quoted.length <= 3;
+}
 /** May this repository get a red README / needs-tool verdict? Only our fixtures until the coverage pass is done. */
 export const readmeVerdictAllowed = (key: string) => README_COVERAGE_FINISHED || README_VERDICT_REPOS.has(String(key).toLowerCase());
 export const EVIL_FIXTURE = "tharun2075/coldstart-fixture-evil";
@@ -236,7 +250,7 @@ export function verdictOf(p: { status?: string; steps?: any[]; first_failure?: a
       reason: `not verified: Prune's coverage check found the plan incomplete${why ? ` (${why.slice(0, 220)})` : ""}` };
   }
   if (b === "readme") {
-    if (readmeVerdictAllowed(repoKey(p)))
+    if (readmeVerdictAllowed(repoKey(p)) || thirdPartyRedProof(p))
       return { outcome: "readme_problem", started_cold: "no", proof: null, reason: str(p.first_failure?.reason, 300) };
     return { outcome: "not_verified", started_cold: "unknown", proof: null,
       reason: `README problem suspected, not verified: ${str(p.first_failure?.reason, 200) || "a README command failed"}` };

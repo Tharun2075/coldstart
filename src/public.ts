@@ -2,7 +2,7 @@
 // Every public JSON body is built here from an explicit allowlist: a field reaches the internet only
 // when a page renders it or it is evidence a judge can verify. Internal fields (run_id, run_attempt,
 // batch_id, card_url, IP-derived data, extraction attempts and rejected commands, schema internals) never do.
-import { blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, verdictOf } from "./validate.ts";
+import { blameOf, galleryCounts, sanitizeFile, judgeAction, readmeVerdictAllowed, sanitizeCoverage, SMOKE_LABEL, str, thirdPartyRedProof, verdictOf } from "./validate.ts";
 import { scrubRunner } from "./scrub.ts";
 
 /** Runner home paths say nothing to a reader and map our machine layout: /home/coldstart/ws/x -> ~/ws/x. */
@@ -122,7 +122,8 @@ export function publicRow(p: any, ahead = 0) {
     first_failure: ff ? { index: ff.index, command: scrubbed(ff.command, 300), exit_code: ff.exit_code ?? null, status: str(ff.status, 20),
       line: runnerText(String(ff.log ?? "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, ""))!.trim().split("\n").filter(Boolean).pop()?.slice(0, 200) ?? null,
       blame: shownBlame(ff, v.outcome), reason: runnerText(ff.reason, 200),
-      evidence_quoted: Array.isArray(ff.evidence) && ff.evidence.length > 0 } : null,
+      evidence_quoted: Array.isArray(ff.evidence) && ff.evidence.length > 0,
+      ...(v.outcome === "readme_problem" ? { evidence: evidenceLines(ff.evidence), red_proof: thirdPartyRedProof(p) } : {}) } : null,
     steps: (p.steps ?? []).map((s: any) => ({ command: scrubbed(s.command, 300), status: s.status ?? "pending" })),
     commits: p.checks?.commits ?? null, license: p.checks?.license?.found ?? null, quickstart: p.checks?.quickstart ?? null,
     provider: p.extraction?.provider ?? null, has_screenshot: !!p.final_screenshot, updated_at: p.updated_at,
@@ -158,7 +159,9 @@ export function gateStoredRow(o: Record<string, any>) {
     if (ff) { if (ff.blame === "readme" || ff.blame === "prerequisite") ff.blame = null; }
     return { ...o, first_failure: ff, outcome: "not_verified", started_cold: "unknown", proof: null, verdict_reason: why };
   };
-  if (o.outcome === "readme_problem" && !allowed)
+  // A third-party red row keeps red only when the card-time full-proof check held (red_proof) and it quotes README lines.
+  const proven = ff?.red_proof === true && Array.isArray(ff?.evidence) && ff.evidence.length > 0;
+  if (o.outcome === "readme_problem" && !allowed && !proven)
     return grey(`README problem suspected, not verified: ${String(ff?.reason ?? "a README command failed").slice(0, 200)}`);
   if (o.outcome === "needs_tool" && !allowed && !ff?.evidence_quoted)
     return grey(`missing tool suspected, not verified: ${String(ff?.reason ?? "a README command was not found").slice(0, 200)}`);

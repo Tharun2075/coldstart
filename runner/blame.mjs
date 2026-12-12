@@ -127,8 +127,11 @@ export function decideBlame(step, ctx = {}) {
       reason: `our runner could not save the README's example code as ${save.file} first; ColdStart only runs commands`,
       evidence: [save, ...at].slice(0, 3),
       evidence_note: r.never ? `Also: no line in the full README installs ${tool ?? "it"}.` : undefined };
-    return { blame: "readme", reason: r.reason, evidence: at.slice(0, 2),
-      evidence_note: r.never ? `Checked the full README (${(ev.installs ?? []).length} install line${(ev.installs ?? []).length === 1 ? "" : "s"}): no line installs ${tool ?? "it"}.` : undefined };
+    return { blame: "readme", reason: r.reason, evidence: at.slice(0, 3),
+      evidence_note: r.never ? `Checked the full README (${(ev.installs ?? []).length} install line${(ev.installs ?? []).length === 1 ? "" : "s"}): no line installs ${tool ?? "it"}.` : undefined,
+      // P5: the needed install is absent from the FULL README text (the "never installed" rule held). One of the
+      // conditions for a red verdict on a third-party repository (see thirdPartyRedProof in src/validate.ts).
+      ...(r.never ? { absent_in_full_readme: true } : {}) };
   }
   return { ...strip(r), ...(at.length ? { evidence: at.slice(0, 2) } : {}) };
 }
