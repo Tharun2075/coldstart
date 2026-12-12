@@ -12,7 +12,7 @@ const [planPath, resultPath] = process.argv.slice(2);
 const plan = readJson(planPath, {});
 const HOME = "/home/coldstart";
 const WS = `${HOME}/ws`;
-const JOB_BUDGET_MS = 8 * 60 * 1000;
+const JOB_BUDGET_MS = 16 * 60 * 1000; // P11: room for one 600 s install plus the rest
 const started = Date.now();
 // A fresh developer laptop, not a CI box: CI is NOT set (pnpm/yarn would freeze lockfiles),
 // per-user bins on PATH (npm -g, go install, pip --user, uv tool, bun), tool dirs from the workflow.
@@ -127,13 +127,53 @@ function loopbackVariants(url) {
  *  loopback port it names. It only extends how long we keep probing; it is never a pass by itself. */
 export function readySignal(out) {
   const text = String(out ?? "").replace(/\x1b\[[0-9;]*m/g, "");
-  const ready = /\bReady in\b|\bLocal:\s+https?:\/\/|\blistening on\b/i.test(text);
+  const ready = /\bReady in\b|\bLocal:\s+https?:\/\/|\blisten(?:ing)? (?:on|at)\b|\b(?:server|app|api|backend)\b[^\n]{0,30}\b(?:running|started|listening|live)\b|\brunning (?:on|at) (?:port|https?:)/i.test(text);
   if (!ready) return { ready: false, port: null };
   const m = text.match(/\bLocal:\s+https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})/i)
     || text.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):(\d{2,5})/i)
-    || text.match(/\blistening on\b[^\n]*?(?:port\s+|:)(\d{2,5})\b/i);
+    || text.match(/\blisten(?:ing)? (?:on|at)\b[^\n]*?(?:port\s+|:)(\d{2,5})\b/i)
+    || text.match(/\b(?:running|started|listening|live)\b[^\n]*?\bport\s*[:=]?\s*(\d{2,5})\b/i);
   const port = m ? Number(m[1]) : null;
   return { ready: true, port: port && port > 0 && port < 65536 ? port : null };
+}
+
+/** P11: install commands get 600 s (a cold npm install of a big app is slow); everything else keeps its limit. */
+const INSTALL_CMD = /(?:^|&&|;|\n)\s*(?:(?:npm|pnpm|bun)\s+(?:install|i|ci)\b|yarn(?:\s+install)?\s*(?:$|&&|;|\n|--)|(?:python3?\s+-m\s+)?pip3?\s+install\b|(?:poetry\s+install|poetry\s+sync|uv\s+sync|uv\s+pip\s+install)\b|go\s+mod\s+(?:download|tidy)\b|cargo\s+build\b)/m;
+export const INSTALL_LIMIT_S = 600;
+export function stepLimitSeconds(command, seconds) {
+  const t = Number.isFinite(seconds) && seconds > 0 ? seconds : 120;
+  return INSTALL_CMD.test(String(command ?? "")) ? Math.max(t, INSTALL_LIMIT_S) : t;
+}
+
+/** P11: a plain command that starts an app (`node index.js`, `python app.py`, `go run`, `npm start`) is watched
+ *  like a server: if it opens a port that answers HTTP below 500, that is the proof. Tests and builds are never. */
+const RUN_CMD = /^(?:node|nodemon|ts-node|tsx|deno\s+run|bun\s+(?:run\s+)?(?:start|dev|index|server|app)|python3?\s+(?!-m\s+(?:pytest|unittest|pip)\b)\S+\.py|python3?\s+-m\s+(?:flask|uvicorn|http\.server|streamlit)|flask\s+run|uvicorn|gunicorn|streamlit\s+run|go\s+run|cargo\s+run|php\s+(?:-S|artisan\s+serve)|rails\s+s(?:erver)?|java\s+-jar|(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:start|dev|serve|server))\b/;
+export function looksLikeRun(command) {
+  const last = String(command ?? "").split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  return RUN_CMD.test(last.replace(/^(?:\w+=\S*\s+)+/, "")) && !/\b(?:test|jest|vitest|mocha|pytest|build|lint)\b/.test(last);
+}
+
+/** P11: listening TCP ports of the given pids from `ss -ltnpH` output (`users:(("node",pid=12,fd=20))`). */
+export function parseSsPorts(text, pids) {
+  const out = [];
+  for (const line of String(text ?? "").split("\n")) {
+    const local = line.trim().split(/\s+/)[3] ?? "";
+    const port = Number(/:(\d{1,5})$/.exec(local)?.[1]);
+    if (!(port > 0 && port < 65536)) continue;
+    const owned = [...line.matchAll(/pid=(\d+)/g)].some((m) => pids.has(Number(m[1])));
+    if (owned && !out.includes(port)) out.push(port);
+  }
+  return out;
+}
+/** Ports the step's processes (all run as `coldstart`, killed after each step) are listening on right now. */
+function listeningPorts() {
+  const pg = spawnSync("pgrep", ["-u", "coldstart"], { encoding: "utf8" });
+  const pids = new Set(String(pg.stdout ?? "").split("\n").map(Number).filter((n) => n > 0));
+  if (!pids.size) return [];
+  const ss = spawnSync("sudo", ["-n", "ss", "-ltnpH"], { encoding: "utf8", timeout: 5000 });
+  if (ss.status === 0) return parseSsPorts(ss.stdout, pids).slice(0, 6);
+  const lsof = spawnSync("sudo", ["-n", "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-u", "coldstart", "-a", "-Fn"], { encoding: "utf8", timeout: 5000 });
+  return [...new Set([...String(lsof.stdout ?? "").matchAll(/^n.*:(\d{1,5})$/gm)].map((m) => Number(m[1])))].slice(0, 6);
 }
 
 /** Same path on another port, every loopback host. */
@@ -226,9 +266,9 @@ async function main() {
   for (const s of steps) {
     if (failed) break;
     const remaining = JOB_BUDGET_MS - (Date.now() - started);
-    if (remaining < 5000) { result.error = "Job command budget (8 min) used up."; break; }
+    if (remaining < 5000) { result.error = "Job command budget (16 min) used up."; break; }
     const cwd = s.cwd === "." ? cur : `${WS}/${s.cwd}`;
-    const limit = Math.min(s.timeout_seconds * 1000, remaining);
+    const limit = Math.min(stepLimitSeconds(s.command, s.timeout_seconds) * 1000, remaining);
     s.status = "running";
     await progress(seq++, { event: "step", index: s.index, status: "running" });
     const t0 = Date.now();
@@ -258,6 +298,10 @@ async function main() {
           }
         }
         ready = await probe(urls, seen);
+        if (!ready && Date.now() - t0 > 3000) { // P11: the log-line port first, then whatever the step really listens on
+          const extra = listeningPorts().filter((p) => !urls.some((u) => new URL(u).port === String(p)));
+          if (extra.length) { log(`  step is listening on port ${extra.join(", ")}`); urls = [...urls, ...extra.flatMap((p) => portVariants(s.ready_url, p))]; ready = await probe(urls, seen); }
+        }
       }
       s.duration_ms = Date.now() - t0;
       if (ready) {
@@ -284,7 +328,36 @@ async function main() {
       s.log_tail = readyNote + errNote + tail(stripMark(run.output()));
     } else {
       const run = runAs(guardCd(s.command), cwd, limit, { venv });
-      const r = await run.done;
+      // P11: a command that starts an app is a server we did not know about: find its port and probe it.
+      let hit = null, exited = null;
+      run.done.then((r) => { exited = r; });
+      if (looksLikeRun(s.command)) {
+        const seen = {};
+        while (!hit && exited === null && Date.now() < t0 + limit) {
+          await sleep(1000);
+          if (Date.now() - t0 < 3000) continue;
+          const sig = readySignal(stripMark(run.output()));
+          const ports = [...(sig.port ? [sig.port] : []), ...listeningPorts().filter((p) => p !== sig.port)];
+          if (ports.length) hit = await probe(ports.flatMap((p) => portVariants("http://127.0.0.1/", p)), seen);
+        }
+      }
+      if (hit) {
+        s.kind = "server"; s.status = "passed"; s.exit_code = null; s.ready_url_hit = hit.url; s.http_status = hit.status;
+        s.duration_ms = Date.now() - t0;
+        log(`  command started a server: HTTP ${hit.status} at ${hit.url}`);
+        await sleep(1500);
+        s.screenshot = await screenshot(hit.url);
+        if (!s.screenshot) s.screenshot_unavailable = true;
+        result.final_screenshot = s.screenshot ?? null;
+        killAll();
+        await sleep(500);
+        s.log_tail = `[coldstart] this command kept running and answered HTTP ${hit.status} at ${hit.url}\n` + tail(stripMark(run.output()));
+        log(`  -> ${s.status} in ${s.duration_ms} ms`);
+        save();
+        await progress(seq++, { event: "step", index: s.index, status: s.status, exit_code: null, duration_ms: s.duration_ms, log_tail: tail(s.log_tail, 4096) });
+        continue;
+      }
+      const r = exited ?? await run.done;
       killAll();
       s.duration_ms = Date.now() - t0;
       s.exit_code = r.timedOut ? null : r.code;
