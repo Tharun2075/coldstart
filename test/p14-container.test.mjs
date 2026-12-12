@@ -209,6 +209,15 @@ test("card: a container that did not start keeps the honest no-quickstart card w
   assert.equal(buildFinal(p, null, {}, null, null).status, "no_quickstart", "no artifact: card unchanged");
 });
 
+test("S2 card: a safety refusal is grey (incomplete), never the red no-quickstart", () => {
+  const p = plan();
+  const c = validateContainer(J(art({ source: "compose", file: "docker-compose.yml", started: false, http_status: null, host_port: null, first_bytes: "", reason: "compose uses provider, not run for safety" })), p);
+  const body = buildFinal(p, null, {}, null, c);
+  assert.equal(body.status, "incomplete");
+  assert.match(body.error, /^not verified: .*not run for safety/);
+  assert.notEqual(body.status, "no_quickstart");
+});
+
 const YML = readFileSync(new URL("../.github/workflows/coldstart-run.yml", import.meta.url), "utf8");
 const job = YML.slice(YML.indexOf("\n  container:\n"));
 
@@ -240,4 +249,22 @@ test("workflow: publish waits for the container job and pins plan and result", (
 test("workflow: setup actions with default-on caches have them off (a root job could poison a shared cache)", () => {
   if (/setup-uv@/.test(YML)) assert.match(YML, /setup-uv@[^\n]*\n\s+with:\n(\s+[\w-]+: [^\n]*\n)*?\s+enable-cache: false/);
   if (/setup-bun@/.test(YML)) assert.match(YML, /setup-bun@[^\n]*\n\s+with:\n(\s+[\w-]+: [^\n]*\n)*?\s+no-cache: true/);
+});
+
+test("S2: an escaped key (\"\\x65nv_file\") is refused on the raw text; plain keys are not", () => {
+  assert.ok(rawComposeProblems('services:\n  a:\n    image: x\n    "\\x65nv_file": /etc/hosts\n').length);
+  assert.ok(rawComposeProblems("services:\n  a:\n    image: x\n    '\\u0069nclude': y\n").length);
+  assert.deepEqual(rawComposeProblems('services:\n  a:\n    image: x\n    command: "echo \\x41"\n'), []);
+});
+
+test("S2: a network or volume `name` must be the project's own cs_* name (network `host` is an existing host object)", () => {
+  const svc = { a: { image: "x" } };
+  assert.ok(composeProblems({ services: svc, networks: { default: { name: "host", ipam: {} } } }, "/r").length);
+  assert.ok(composeProblems({ services: svc, networks: { default: { name: "bridge" } } }, "/r").length);
+  assert.ok(composeProblems({ services: svc, volumes: { d: { name: "hostvol" } } }, "/r").length);
+  assert.deepEqual(composeProblems({ services: svc, networks: { default: { name: "cs_default", ipam: {} } }, volumes: { d: { name: "cs_d" } } }, "/r"), []);
+});
+
+test("S2: the config call does not resolve env files (they stay paths composeProblems can check)", () => {
+  assert.match(readFileSync(new URL("../runner/container.mjs", import.meta.url), "utf8"), /"config", "--format", "json", "--no-env-resolution"/);
 });

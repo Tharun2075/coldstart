@@ -81,6 +81,7 @@ export function buildFinal(plan, result, env = {}, readmeBuf = null, container =
   if (!plan) { status = "incomplete"; error = `Extraction job did not finish (${env.EXTRACT_RESULT || "unknown"}).`; }
   else if (plan.shield_block) { status = "incomplete"; error = SHIELD_REASON; } // grey: never README blame, never "no quickstart"
   else if (plan.error) { status = plan.error.includes("README") ? "no_quickstart" : "incomplete"; error = plan.error; }
+  else if (!planned.length && SAFETY_REFUSED.test(String(plan.inferred?.reason ?? ""))) { status = "incomplete"; error = `not verified: ${String(plan.inferred.reason).slice(0, 200)}`; } // grey: our safety refusal is not "no quickstart"
   else if (!planned.length) { status = "no_quickstart"; error = plan.inferred?.reason
     ? `no_quickstart: standard start also failed (${String(plan.inferred.reason).slice(0, 200)})`
     : "No runnable quickstart commands were found in the README."; }
@@ -152,12 +153,17 @@ export function applyContainer(body, c, plannedCount) {
   }
   const why = (c.http_status ? `answered HTTP ${c.http_status}` : c.reason || "no answer").slice(0, 200);
   body.runner_notes = [...body.runner_notes, `${what} did not start: ${why}`.slice(0, 300)].slice(0, 6);
-  if (!plannedCount && body.status === "no_quickstart" && !body.inferred) {
+  if (!plannedCount && body.status === "no_quickstart" && !body.inferred && SAFETY_REFUSED.test(why)) {
+    body.status = "incomplete"; body.error = `not verified: ${why}`;
+    body.inferred = { from: c.file, note: `README gives no run steps; the standard start was not run`, reason: why };
+  } else if (!plannedCount && body.status === "no_quickstart" && !body.inferred) {
     body.inferred = { from: c.file, note: `README gives no run steps; we tried the standard way from ${c.file}`, reason: why };
     body.error = `no_quickstart: standard start also failed (${why})`;
   }
   return body;
 }
+
+const SAFETY_REFUSED = /not run for safety/;
 
 /** The container artifact as text, only if small and (P15) its sha256 equals the container job's output `want`
  *  (undefined = local use, no pin); validateContainer does the rest. Empty or wrong pin = no artifact. */

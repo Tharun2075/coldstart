@@ -99,11 +99,13 @@ export function composeProblems(cfg, root) {
       }
     }
   }
+  // A custom `name` can point at an existing host object (network "host"/"bridge", a volume): only the project's own cs_* names.
+  const ownName = (v) => v.name === undefined || (typeof v.name === "string" && v.name.startsWith("cs_"));
   for (const [n, v] of Object.entries(cfg.volumes ?? {}))
-    if (v && Object.keys(v).some((k) => k !== "name")) out.push(`compose uses volume ${short(n)} options`);
+    if (v && (Object.keys(v).some((k) => k !== "name") || !ownName(v))) out.push(`compose uses volume ${short(n)} options`);
   for (const [n, v] of Object.entries(cfg.networks ?? {})) {
     if (!v || typeof v !== "object") continue;
-    if (Object.keys(v).some((k) => !NET_KEYS.has(k)) || !empty(v.ipam)) out.push(`compose uses network ${short(n)} options`);
+    if (Object.keys(v).some((k) => !NET_KEYS.has(k)) || !empty(v.ipam) || !ownName(v)) out.push(`compose uses network ${short(n)} options`);
   }
   return [...new Set(out)];
 }
@@ -117,6 +119,8 @@ export const RAW_KEYS = /(?:^|[\s{,"'-])(provider|models|extends|include)["']?\s
  *  `..` or /proc or docker.sock at all. `config` resolves env files, so this must run before it. */
 export function rawComposeProblems(text) {
   const out = [];
+  // An escaped KEY ("\x65nv_file") hides file-reading keys from every textual check below; Compose still reads it.
+  if (/["'](?:[^"'\\\n]|\\[^xuUN\n])*\\[xuUN](?:[^"'\\\n]|\\.)*["']\s*:/.test(String(text))) out.push("an escaped key");
   let listKey = null, listIndent = -1;
   const bad = (v) => /^["']?\s*(\/|~|\$)/.test(v) || /(^|[\/"'\s])\.\.([\/"'\s]|$)/.test(v);
   for (const line of String(text).split("\n")) {
@@ -274,7 +278,7 @@ async function startCompose(root, file) {
   const raw = rawComposeProblems(text);
   if (raw.length) return { reason: `${raw.slice(0, 3).join("; ")}, not run for safety` };
   // Fixed text on failure: config errors can quote files it read, and only our own words reach the card.
-  const c = run("docker", ["compose", "-p", "cs", "-f", f, "config", "--format", "json"], { cwd: dir, seconds: 30 });
+  const c = run("docker", ["compose", "-p", "cs", "-f", f, "config", "--format", "json", "--no-env-resolution"], { cwd: dir, seconds: 30 });
   if (!c.ok) return { reason: "the compose file did not parse (docker compose config failed)" };
   let cfg;
   try { cfg = JSON.parse(c.out); } catch { return { reason: "compose config was not JSON" }; }
