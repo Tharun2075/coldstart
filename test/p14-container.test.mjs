@@ -1,0 +1,186 @@
+// P14: repositories whose only way to start is a Dockerfile or a compose file. Synthetic fixtures only.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { composeProblems, outsideLinks, parseComposePs, parseDockerPort, pickFile, rawComposeProblems, useContainer, validateContainer } from "../runner/container.mjs";
+import { buildFinal, containerArtifact, pinnedJson } from "../runner/publish.mjs";
+import { verdictOf } from "../src/validate.ts";
+
+const SHA = "a".repeat(40);
+const plan = (extra = {}) => ({ owner: "acme", name: "demo-app", sha: SHA, steps: [], error: null, ...extra });
+const art = (extra = {}) => ({ v: 1, source: "dockerfile", file: "Dockerfile", started: true, http_status: 200, host_port: 49153,
+  first_bytes: "<html>hello</html>", reason: "", ...extra });
+const J = (o) => JSON.stringify(o);
+
+test("container path: only plans with no README steps (or a standard-files plan), never a shield block or another error", () => {
+  assert.equal(useContainer(plan()), true);
+  assert.equal(useContainer(plan({ error: "no README found at this commit" })), true);
+  assert.equal(useContainer(plan({ steps: [{ command: "npm start" }], inferred: { from: "package.json" } })), true);
+  assert.equal(useContainer(plan({ steps: [{ command: "npm start" }] })), false, "README steps exist: the normal path owns it");
+  assert.equal(useContainer(plan({ shield_block: true })), false);
+  assert.equal(useContainer(plan({ error: "Could not resolve the commit" })), false);
+  assert.equal(useContainer(plan({ sha: "main" })), false);
+  assert.equal(useContainer(plan({ owner: "a b" })), false);
+  assert.equal(useContainer(plan({ name: ".." })), false);
+  assert.equal(useContainer(null), false);
+});
+
+test("file pick: compose before Dockerfile, root before one folder down, skipped folders ignored", () => {
+  assert.deepEqual(pickFile(["Dockerfile", "docker-compose.yml"]), { source: "compose", file: "docker-compose.yml" });
+  assert.equal(pickFile(["Dockerfile", "api/compose.yaml"]).file, "Dockerfile");
+  assert.equal(pickFile(["server/Dockerfile"]).file, "server/Dockerfile");
+  assert.equal(pickFile(["examples/Dockerfile", "README.md"]), null);
+  assert.equal(pickFile(["Dockerfile.dev", "package.json"]), null);
+});
+
+test("artifact: a well-formed one is accepted and cleaned", () => {
+  const c = validateContainer(J(art({ first_bytes: "ok\u0007‮<b>" })), plan());
+  assert.equal(c.started, true);
+  assert.equal(c.http_status, 200);
+  assert.equal(c.first_bytes, "ok<b>", "control and bidi characters are dropped; HTML stays text (textContent on the card)");
+  assert.ok(validateContainer(J(art({ source: "compose", file: "deploy/docker-compose.yml" })), plan()));
+});
+
+test("artifact: forged, oversized and garbage artifacts are rejected", () => {
+  const p = plan();
+  for (const [why, text] of [
+    ["not JSON", "<html>"], ["empty", ""], ["array", "[]"], ["null", "null"],
+    ["oversized", J(art({ first_bytes: "x".repeat(9000) }))],
+    ["extra key", J({ ...art(), status: "passed" })], ["missing key", J({ ...art(), reason: undefined })],
+    ["wrong version", J(art({ v: 2 }))], ["bad source", J(art({ source: "shell" }))],
+    ["started is a string", J(art({ started: "yes" }))],
+    ["status out of range", J(art({ http_status: 999 }))], ["status not an integer", J(art({ http_status: 200.5 }))],
+    ["port out of range", J(art({ host_port: 70000 }))], ["port as text", J(art({ host_port: "8080" }))],
+    ["started without a status", J(art({ http_status: null }))], ["started without a port", J(art({ host_port: null }))],
+    ["path traversal", J(art({ file: "../Dockerfile" }))], ["absolute path", J(art({ file: "/etc/Dockerfile" }))],
+    ["deep path", J(art({ file: "a/b/Dockerfile" }))], ["dot folder", J(art({ file: "./Dockerfile" }))],
+    ["source and file disagree", J(art({ source: "compose", file: "Dockerfile" }))],
+    ["first bytes not text", J(art({ first_bytes: { html: 1 } }))],
+  ]) assert.equal(validateContainer(text, p), null, why);
+  assert.equal(validateContainer(J(art()), plan({ steps: [{ command: "make run" }] })), null, "a README-steps plan never takes it");
+  assert.equal(validateContainer(J(art()), plan({ shield_block: true })), null);
+});
+
+test("artifact file: size cap before parsing, missing file is null", () => {
+  const d = mkdtempSync(join(tmpdir(), "p14-art-"));
+  try {
+    writeFileSync(join(d, "ok.json"), J(art()));
+    writeFileSync(join(d, "big.json"), " ".repeat(9000) + J(art()));
+    assert.equal(containerArtifact(join(d, "ok.json"), plan()).host_port, 49153);
+    assert.equal(containerArtifact(join(d, "big.json"), plan()), null);
+    assert.equal(containerArtifact(join(d, "none.json"), plan()), null);
+    assert.equal(containerArtifact(undefined, plan()), null);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("pinned artifacts: read only when the sha256 matches the job output", () => {
+  const d = mkdtempSync(join(tmpdir(), "p14-pin-"));
+  try {
+    const f = join(d, "plan.json");
+    writeFileSync(f, J(plan()));
+    const h = createHash("sha256").update(readFileSync(f)).digest("hex");
+    assert.equal(pinnedJson(f, h).name, "demo-app");
+    assert.equal(pinnedJson(f, "0".repeat(64)), null, "replaced artifact");
+    assert.equal(pinnedJson(f, ""), null, "pin missing in the workflow = not trusted");
+    assert.equal(pinnedJson(f, "not-a-hash"), null);
+    assert.equal(pinnedJson(f, undefined).name, "demo-app", "local use without the workflow");
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("compose: anything that reaches the host is refused", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "p14-root-")));
+  try {
+    const svc = (s) => ({ services: { web: { image: "nginx", ...s } } });
+    assert.deepEqual(composeProblems(svc({ ports: [{ target: 80 }], volumes: [{ type: "bind", source: join(root, "data") }] }), root), []);
+    assert.deepEqual(composeProblems({ services: { web: { build: { context: root, dockerfile: "Dockerfile" } }, db: { image: "postgres" } } }, root), []);
+    for (const [why, cfg] of [
+      ["privileged", svc({ privileged: true })], ["cap_add", svc({ cap_add: ["SYS_ADMIN"] })],
+      ["host network", svc({ network_mode: "host" })], ["host pid", svc({ pid: "host" })],
+      ["host bind", svc({ volumes: [{ type: "bind", source: "/etc" }] })],
+      ["docker socket", svc({ volumes: [{ type: "bind", source: "/var/run/docker.sock" }] })],
+      ["env_file outside", svc({ env_file: [{ path: "/home/runner/.env" }] })],
+      ["build context outside", svc({ build: { context: "/" } })],
+      ["dockerfile outside", svc({ build: { context: root, dockerfile: "/etc/passwd" } })],
+      ["build secret", svc({ build: { context: root, secrets: ["k"] } })],
+      ["top secret from host file", { services: { web: { image: "x" } }, secrets: { k: { file: "/etc/shadow" } } }],
+      ["nothing", {}],
+    ]) assert.ok(composeProblems(cfg, root).length, why);
+    mkdirSync(join(root, "app"));
+    symlinkSync("/etc", join(root, "app", "escape"));
+    assert.deepEqual(outsideLinks(root), ["app/escape"]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("compose raw text: file-reading keys outside the repository are refused before `config` reads them", () => {
+  assert.deepEqual(rawComposeProblems("services:\n  web:\n    build: .\n    env_file: .env\n    ports:\n      - \"8080:80\"\n"), []);
+  for (const text of [
+    "services:\n  web:\n    env_file: /home/runner/.env\n",
+    "services:\n  web:\n    env_file:\n      - ok.env\n      - ~/.ssh/id_rsa\n",
+    "services:\n  web:\n    env_file: [\"$HOME/.env\"]\n",
+    "include:\n  - ../other/compose.yml\n",
+    "services:\n  web:\n    extends:\n      file: /etc/compose.yml\n",
+    "services:\n  web:\n    volumes:\n      - /var/run/docker.sock:/var/run/docker.sock\n",
+  ]) assert.ok(rawComposeProblems(text).length, text);
+});
+
+test("port parsing: docker port lines and compose ps JSON", () => {
+  assert.deepEqual(parseDockerPort("80/tcp -> 127.0.0.1:49153\n8080/tcp -> 127.0.0.1:49154\n53/udp -> 127.0.0.1:1\n"), [49153, 49154]);
+  assert.deepEqual(parseComposePs('{"Publishers":[{"PublishedPort":49160,"Protocol":"tcp"},{"PublishedPort":0}]}\n{"Publishers":null}'), [49160]);
+  assert.deepEqual(parseComposePs('[{"Publishers":[{"PublishedPort":5000,"Protocol":"tcp"}]}]'), [5000]);
+  assert.deepEqual(parseComposePs("garbage"), []);
+});
+
+test("card: a started container becomes one inferred server step the worker judges started_inferred", () => {
+  const p = plan();
+  const body = buildFinal(p, null, {}, null, validateContainer(J(art({ source: "compose", file: "docker-compose.yml" })), p));
+  assert.equal(body.status, "passed");
+  assert.equal(body.error, null);
+  assert.equal(body.inferred.from, "docker-compose.yml");
+  assert.equal(body.runner_notes[0], "started from its compose file");
+  assert.equal(body.steps.length, 1);
+  assert.equal(body.steps[0].ready_url_hit, "http://127.0.0.1:49153/");
+  assert.equal(verdictOf(body).outcome, "started_inferred");
+  const df = buildFinal(p, null, {}, null, validateContainer(J(art()), p));
+  assert.equal(df.runner_notes[0], "started from its Dockerfile");
+});
+
+test("card: a container that did not start keeps the honest no-quickstart card with the reason", () => {
+  const p = plan();
+  const c = validateContainer(J(art({ started: false, http_status: null, host_port: null, first_bytes: "", reason: "docker build failed: step 3" })), p);
+  const body = buildFinal(p, null, {}, null, c);
+  assert.equal(body.status, "no_quickstart");
+  assert.match(body.error, /standard start also failed \(docker build failed: step 3\)/);
+  assert.equal(body.inferred.from, "Dockerfile");
+  assert.ok(body.runner_notes.includes("its Dockerfile did not start: docker build failed: step 3"));
+  assert.notEqual(verdictOf(body).outcome, "started_inferred");
+  const http500 = buildFinal(p, null, {}, null, validateContainer(J(art({ started: true, http_status: 500 })), p));
+  assert.equal(http500.status, "no_quickstart", "a 5xx answer is not started");
+  assert.equal(buildFinal(p, null, {}, null, null).status, "no_quickstart", "no artifact: card unchanged");
+});
+
+const YML = readFileSync(new URL("../.github/workflows/coldstart-run.yml", import.meta.url), "utf8");
+const job = YML.slice(YML.indexOf("\n  container:\n"));
+
+test("workflow: the container job holds nothing worth stealing", () => {
+  assert.ok(YML.indexOf("\n  container:\n") > YML.indexOf("\n  publish:\n"), "after publish, so the execute..publish slice check stays valid");
+  assert.match(job, /\n    permissions: \{\}\n/);
+  for (const bad of ["secrets.", "id-token", "github.token", "GITHUB_TOKEN", "HMAC", "outputs:", "contents:", "setup-node", "cache"])
+    assert.ok(!job.includes(bad), `container job mentions ${bad}`);
+  assert.match(job, /persist-credentials: false/);
+  assert.match(job, /\n    timeout-minutes: \d\n/);
+  assert.match(job, /container\.mjs[^\n]*\n|timeout-minutes: 7\n\s+run: node bundle\/runner\/container\.mjs/);
+  assert.match(job, /sha256sum -c/);
+});
+
+test("workflow: publish waits for the container job and pins plan and result", () => {
+  const pub = YML.slice(YML.indexOf("\n  publish:\n"), YML.indexOf("\n  container:\n"));
+  assert.match(pub, /needs: \[extract, execute, container\]/);
+  assert.match(pub, /PLAN_SHA256: \$\{\{ needs\.extract\.outputs\.plan_sha256 \}\}/);
+  assert.match(pub, /RESULT_SHA256: \$\{\{ needs\.execute\.outputs\.result_sha256 \}\}/);
+  assert.match(pub, /container\/container\.json/);
+  for (const f of ["coldstart-run.yml", "test.yml"])
+    assert.ok(!/^\s*cache:/m.test(readFileSync(new URL(`../.github/workflows/${f}`, import.meta.url), "utf8")), `${f}: no shared Actions cache`);
+});
